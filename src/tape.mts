@@ -1,0 +1,79 @@
+import type { MakerInput, MakerMarket } from './replay.mts';
+
+export interface ReplayTape { version: 1; cashUsd: number; markets: MakerMarket[]; inputs: MakerInput[] }
+function requireValue(ok: unknown, path: string): asserts ok { if (!ok) throw Error('Invalid ' + path); }
+const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const number = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const name = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0;
+const side = (v: unknown) => v === 'BUY' || v === 'SELL';
+const leg = (v: unknown) => v === 0 || v === 1;
+const decimal = (v: unknown) => number(v) || (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)));
+const price = (v: unknown) => decimal(v) && Number(v) >= 0 && Number(v) <= 1;
+const quantity = (v: unknown) => decimal(v) && Number(v) >= 0;
+const bookLevel = (v: unknown) => object(v) && price(v.price) && quantity(v.size) &&
+  (v.ownSize === undefined || (number(v.ownSize) && v.ownSize >= 0 && v.ownSize <= Number(v.size)));
+
+export function checkMarket(value: unknown): asserts value is MakerMarket {
+  requireValue(object(value) && name(value.id) && Array.isArray(value.tokens) && value.tokens.length === 2 &&
+    value.tokens.every(name) && value.tokens[0] !== value.tokens[1], 'market identity or tokens');
+  requireValue(number(value.openMs) && number(value.endMs) && value.endMs > value.openMs &&
+    number(value.minSize) && value.minSize > 0 && number(value.tickSize) && value.tickSize > 0 && value.tickSize <= 1, 'market times or rules');
+  requireValue((value.quoteFromMs === undefined || (number(value.quoteFromMs) && value.quoteFromMs < value.endMs)) &&
+    (value.slug === undefined || name(value.slug)), 'market metadata');
+}
+export function checkInput(value: unknown, spec: MakerMarket): asserts value is MakerInput {
+  requireValue(object(value) && value.market === spec.id && number(value.at), 'input market or receive time');
+  switch (value.kind) {
+    case 'feed': {
+      const e = value.event;
+      requireValue(object(e) && name(e.assetId) && spec.tokens.includes(e.assetId) && number(e.timestamp), 'feed token or exchange time');
+      requireValue(e.sequence === undefined || (number(e.sequence) ? Number.isSafeInteger(e.sequence) && e.sequence >= 0
+        : typeof e.sequence === 'string' && /^\d+$/.test(e.sequence)), 'feed sequence');
+      if (e.type === 'book') requireValue([e.bids,e.asks].every(xs=>Array.isArray(xs) && xs.every(bookLevel)), 'book levels');
+      else if (e.type === 'price_change') requireValue(Array.isArray(e.changes) && e.changes.every(c => object(c) && bookLevel(c) && side(c.side) &&
+        (c.bestBid === undefined || price(c.bestBid)) && (c.bestAsk === undefined || price(c.bestAsk))), 'price changes');
+      else if (e.type === 'last_trade_price') requireValue(number(e.price) && price(e.price) && number(e.size) && e.size > 0 && side(e.side) &&
+        (e.makerSide === undefined || side(e.makerSide)) && (e.executionId === undefined || name(e.executionId)) &&
+        (e.transactionHash === undefined || name(e.transactionHash)), 'trade');
+      else if (e.type === 'best_bid_ask') requireValue(number(e.bestBid) && price(e.bestBid) && number(e.bestAsk) && price(e.bestAsk), 'best prices');
+      else throw Error('Unknown feed event');
+      return;
+    }
+    case 'command': {
+      const a = value.action;
+      requireValue(object(a) && name(a.id), 'command identity');
+      if (a.kind === 'place') requireValue(leg(a.leg) && side(a.side) && number(a.price) && number(a.size), 'place command');
+      else if (a.kind === 'split') requireValue(number(a.size) && number(a.upBasis), 'split command');
+      else if (a.kind === 'merge') requireValue(number(a.size), 'merge command');
+      else requireValue(a.kind === 'cancel', 'command kind');
+      const t = value.timing;
+      if (t !== undefined) requireValue(object(t) && (t.ackAt === null || number(t.ackAt)) &&
+        (t.effectiveAt === undefined || number(t.effectiveAt)) && (t.rejected === undefined || typeof t.rejected === 'boolean'), 'command timing');
+      return;
+    }
+    case 'rules': requireValue(number(value.minSize) && value.minSize > 0 && number(value.tickSize) && value.tickSize > 0 &&
+      value.tickSize <= 1 && (value.exchangeAt === undefined || number(value.exchangeAt)), 'rule change'); return;
+    case 'outcome': requireValue(leg(value.winner), 'winning leg'); return;
+    case 'gap': requireValue(name(value.reason), 'data gap'); return;
+    case 'signal': return;
+    case 'chainReceipt': requireValue(name(value.receipt) && name(value.operation) && typeof value.success === 'boolean' &&
+      number(value.feeUsd) && (value.cashDeltaUsd === undefined || number(value.cashDeltaUsd)) &&
+      (value.shareDeltas === undefined || (Array.isArray(value.shareDeltas) && value.shareDeltas.length === 2 && value.shareDeltas.every(number))), 'operation receipt'); return;
+    case 'payout': requireValue(name(value.receipt) && number(value.shares) && number(value.cashUsd) && number(value.feeUsd), 'payout'); return;
+    case 'rebate': requireValue(name(value.receipt) && number(value.cashUsd), 'rebate'); return;
+    default: throw Error('Unknown input kind');
+  }
+}
+export function parseTape(value: unknown): ReplayTape {
+  requireValue(object(value) && value.version === 1 && number(value.cashUsd) && value.cashUsd >= 0, 'tape version or opening cash');
+  requireValue(Array.isArray(value.markets) && value.markets.length && Array.isArray(value.inputs), 'market or input list');
+  const byId = new Map<string, MakerMarket>();
+  for (const market of value.markets) {
+    checkMarket(market); requireValue(!byId.has(market.id), 'duplicate market'); byId.set(market.id, market);
+  }
+  for (const [i, e] of value.inputs.entries()) {
+    try { requireValue(object(e) && name(e.market) && byId.has(e.market), 'input market'); checkInput(e, byId.get(e.market)!); }
+    catch (err) { throw Error('inputs[' + i + '] ' + (err as Error).message); }
+  }
+  return { version: 1, cashUsd: value.cashUsd, markets: [...byId.values()], inputs: value.inputs as MakerInput[] };
+}

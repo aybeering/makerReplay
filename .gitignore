@@ -1,0 +1,14 @@
+node_modules/
+dist/
+coverage/
+*.tgz
+*.log
+.DS_Store
+.env
+.env.*
+local/
+
+# Local tapes and audits produced by the command-line examples
+*.ndjson
+audit.json
+market.json

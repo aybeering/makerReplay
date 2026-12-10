@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "cashUsd": 10,
+  "markets": [
+    { "id": "demo", "tokens": ["up", "down"], "openMs": 0, "endMs": 100, "minSize": 1, "tickSize": 0.01 }
+  ],
+  "inputs": [
+    { "kind": "feed", "market": "demo", "at": 0, "event": { "type": "book", "assetId": "up", "timestamp": 0, "bids": [], "asks": [{"price": 0.60, "size": 2}] } },
+    { "kind": "feed", "market": "demo", "at": 0, "event": { "type": "book", "assetId": "down", "timestamp": 0, "bids": [{"price": 0.40, "size": 2}], "asks": [] } },
+    { "kind": "command", "market": "demo", "at": 1, "action": { "kind": "split", "id": "openingInventory", "size": 5, "upBasis": 0.5 } },
+    { "kind": "chainReceipt", "market": "demo", "at": 2, "operation": "openingInventory", "receipt": "exampleReceipt", "success": true, "feeUsd": 0, "cashDeltaUsd": -5, "shareDeltas": [5, 5] },
+    { "kind": "command", "market": "demo", "at": 3, "action": { "kind": "place", "id": "sellUp", "side": "SELL", "leg": 0, "price": 0.60, "size": 5 } },
+    { "kind": "command", "market": "demo", "at": 4, "action": { "kind": "place", "id": "buyDown", "side": "BUY", "leg": 1, "price": 0.40, "size": 5 } },
+    { "kind": "feed", "market": "demo", "at": 10, "event": { "type": "last_trade_price", "assetId": "up", "timestamp": 10, "side": "BUY", "price": 0.60, "size": 11, "transactionHash": "exampleTrade" } },
+    { "kind": "feed", "market": "demo", "at": 11, "event": { "type": "last_trade_price", "assetId": "down", "timestamp": 11, "side": "SELL", "price": 0.40, "size": 11, "transactionHash": "exampleTrade" } },
+    { "kind": "outcome", "market": "demo", "at": 101, "winner": 1 }
+  ]
+}
