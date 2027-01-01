@@ -142,6 +142,8 @@ export function mount(report: BacktestReport, draw: typeof drawCurve) {
     riskDetail.append(el('h2',text('Capital & downside','资金与风险')),pairs([
       [text('Net return','净回报率'),pct(risk.returnPct)],
       [text('Worst 5% of markets · mean','最差 5% 场次均值'),usd(settled?.worstFivePercentMeanUsd ?? null)],
+      [text('Recovery from deepest trough','最大回撤谷底至恢复'),settled?.maxDrawdownUsd ?
+        (settled.recoveryMs===null ? text('Not recovered','尚未恢复') : duration(settled.recoveryMs)) : '—'],
       [text('Longest time below peak','最长未恢复时间'),duration(settled?.longestUnderwaterMs ?? null)],
       [text('Lowest open P&L floor','最坏结算损益最低点'),usd(risk.worstOpenPnlUsd)],
       [text('Peak unpaired shares','最大未配对份数'),number(risk.peakDirectionalShares)],
@@ -166,7 +168,8 @@ export function mount(report: BacktestReport, draw: typeof drawCurve) {
     const stats=el('section');
     stats.append(el('h2',text('Execution & latency','执行与延迟')),note([
       text('Maker shares ','挂单成交 ')+number(e.makerShares),text('Taker shares ','吃单成交 ')+number(e.takerShares),
-      text('Fees ','费用 ')+money(e.takerFeesUsd),text('Fills during cancellation ','撤单中成交 ')+e.cancelRaceFills,
+      text('Taker fees ','吃单费用 ')+money(e.takerFeesUsd),text('Fills during cancellation ','撤单中成交 ')+e.cancelRaceFills,
+      text('Auto-cancelled remainders ','自动撤销余量 ')+e.autoCancelledRemainders,
       text('Local / venue rejects ','本地 / 场内拒单 ')+e.localRejects+' / '+e.venueRejects,
     ].join('   ·   ')));
     const labels:Record<keyof typeof times,string> = {
@@ -177,17 +180,35 @@ export function mount(report: BacktestReport, draw: typeof drawCurve) {
       noticeToMined:text('Notice → available','回报至到账'),split:text('Split','拆仓'),merge:text('Merge','合仓'),
       resolutionToCredit:text('Resolution → cash','结算至兑付'),
     };
-    stats.append(table([text('Duration · ms','耗时 · 毫秒'),'n','p50','p90','p95','p99',text('Max','最大值'),text('Tail','尾部事件')],
-      (Object.keys(labels) as (keyof typeof times)[]).map(key=>{
-        const s=times[key];
-        const show=()=>open(labels[key]+' · p99',note(text('At or above p99 · ','达到或高于 p99 的样本 · ')+s.countAtOrAboveP99+
-          text(' in total. Showing up to ten.',' 条，最多展示十条。')),
-          table([text('Market','市场'),'ID',text('Time','时间'),'ms'],s.tail.map(t=>[jump(t.market),t.id ?? '—',time(t.at),number(t.value)])));
-        return [labels[key],s.n,number(s.p50),number(s.p90),number(s.p95),el('strong',number(s.p99)),number(s.max),
-          s.n?btn(text('Inspect','查看'),show,'link'):'—'];
-      })));
+    type Series=typeof times.feed;
+    const quantiles=(heading:string,rows:[string,string,Series|undefined][])=>table(
+      [heading,'n','p50','p90','p95','p99',text('Max','最大值'),text('Tail','尾部事件')],
+      rows.map(([name,unit,s])=>{
+        const show=()=>{
+          if (!s) return;
+          open(name+' · p99',note(text('At or above p99 · ','达到或高于 p99 的样本 · ')+s.countAtOrAboveP99+
+            text(' in total. Showing up to ten.',' 条，最多展示十条。')),
+            table([text('Market','市场'),'ID',text('Time','时间'),unit],
+              s.tail.map(t=>[jump(t.market),t.id ?? '—',time(t.at),number(t.value)])));
+        };
+        return [unit==='ms'?name:name+' · '+unit,s?.n ?? 0,number(s?.p50 ?? null),number(s?.p90 ?? null),
+          number(s?.p95 ?? null),el('strong',number(s?.p99 ?? null)),number(s?.max ?? null),
+          s?.n?btn(text('Inspect','查看'),show,'link'):'—'];
+      }));
+    stats.append(quantiles(text('Duration · ms','耗时 · 毫秒'),
+      (Object.keys(labels) as (keyof typeof times)[]).map(key=>[labels[key],'ms',times[key]])));
     stats.append(note(text('Nearest rank. Blank means no observations. Model delays are recorded separately for each path.',
       '按最近秩计算。没有样本时显示横线。各情景的模拟延迟分开统计。')));
+    const shareUnit=text('shares','份');
+    stats.append(quantiles(text('Execution & loss','成交与损失'),[
+      [text('Queue ahead','入队时前方数量'),shareUnit,e.queueAheadShares],
+      [text('Fill size','单笔成交量'),shareUnit,e.fillShares],
+      [text('Price improvement','相对限价的改善'),text('USD/share','美元/份'),e.priceImprovementUsdPerShare],
+      [text('Market loss','单场损失'),'USD',settled?.lossUsd],
+      [text('Settled drawdown','结算回撤'),'USD',settled?.drawdownUsd],
+      [text('Floor drawdown','最坏结算回撤'),'USD',risk.floor.drawdownUsd],
+    ]),note(text('Loss is zero on non-losing markets. Drawdowns are sampled at curve events, without duration weighting.',
+      '盈利或持平的场次按零损失计。回撤按曲线上的事件统计，未按持续时间加权。')));
     if(Object.keys(e.reasons).length) stats.append(details(text('Rejects and misses','拒单及未成交原因'),pairs(Object.entries(e.reasons))));
     app.append(stats);
     const ledger=el('section'), search=el('input'), sort=el('select'), listing=el('div');

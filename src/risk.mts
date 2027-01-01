@@ -9,7 +9,7 @@ export type Point = { at: number; market: string; pnlUsd: number; drawdownUsd: n
 export function curve(opening: number, start: number) {
   let high = 0, highAt = start, max = 0, percent = 0, peakAt = start, troughAt = start;
   let recoveredAt: number | null = null, recoveryTarget = 0, since: number | null = null, underwaterMs = 0;
-  const points: Point[] = [];
+  const points: Point[] = [], drawdowns = new Samples();
   function add(at: number, market: string, pnl: number) {
     if (pnl >= high) {
       if (since !== null) underwaterMs = Math.max(underwaterMs,at-since);
@@ -21,9 +21,10 @@ export function curve(opening: number, start: number) {
       max = diff; peakAt = highAt; troughAt = at; recoveredAt = null; recoveryTarget = high;
     } else if (max && recoveredAt === null && pnl >= recoveryTarget) recoveredAt = at;
     points.push({at,market,pnlUsd:units(pnl),drawdownUsd:units(diff)});
+    drawdowns.add(units(diff),at,market);
   }
   function report(end: number) {
-    return { points, maxDrawdownUsd:units(max), maxDrawdownPct:opening > 0 ? percent : null,
+    return { points, drawdownUsd:drawdowns.result(), maxDrawdownUsd:units(max), maxDrawdownPct:opening > 0 ? percent : null,
       peakAt:max ? peakAt : null, troughAt:max ? troughAt : null, recoveredAt,
       recoveryMs:recoveredAt === null ? null : recoveredAt - troughAt,
       longestUnderwaterMs:Math.max(underwaterMs,since === null ? 0 : end-since) };
@@ -81,7 +82,10 @@ export function riskReport(replay: Replay, openingUsd: number, specs: MakerMarke
     const reconciled = m.netIfWinner.every((net,j) => b.cash + b.shares[j] === micro(net));
     if (!reconciled && !m.issues.includes('pendingFill')) throw Error('FIFO and fill ledger disagree in ' + m.market);
     if (m.scoredNetExRebate !== null) downside.add(Math.max(0,-m.scoredNetExRebate),b.last,m.market);
-    return { ...m, worstOpenPnlUsd:units(b.worst), peakDirectionalShares:units(b.peakDirectional),
+    // A cutoff can fall between economic matching and the private notification.
+    const netIfWinner=b.shares.map(q=>units(b.cash+q));
+    return { ...m, netIfWinner, ...(!reconciled && {noticedNetIfWinner:m.netIfWinner}),
+      worstOpenPnlUsd:units(b.worst), peakDirectionalShares:units(b.peakDirectional),
       finalizedAt:b.winner === null ? null : b.last, reconciled };
   });
   const ordered = markets.filter(m => m.finalizedAt !== null).sort((a,b) => a.finalizedAt! - b.finalizedAt!);

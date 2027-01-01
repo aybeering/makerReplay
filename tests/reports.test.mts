@@ -41,6 +41,9 @@ test('one command writes a complete, repeatable artifact set, never overwriting 
   assert.equal(read(first,'fills.csv').trim().split('\n').length,matches.length+1);
   assert.equal(read(first,'markets.csv').trim().split('\n').length,73);
   assert.equal(read(first,'latency.csv').trim().split('\n').length,43);
+  const tails=read(first,'tails.csv');
+  for(const value of ['"feed","ms"','"queueAhead","shares"','"priceImprovement","USD/share"','"settledDrawdown","USD"',
+    '"floorDrawdown","USD"','"marketLoss","USD"']) assert.ok(tails.includes(value),value);
   assert.ok(read(first,'report.html').includes('id="report"'));
 });
 test('failed evidence still produces diagnostics and signals the caller with exit code 2', t=>{

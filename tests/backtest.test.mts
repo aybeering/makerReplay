@@ -176,3 +176,27 @@ test('a single depth stream admits prints from the other token without manufactu
   assert.deepEqual(r.paths.map(p=>p.execution.makerShares),[2,2]);
   assert.equal(r.range?.widthUsd,0);
 });
+
+test('a cutoff reports conditional exposure at matching even while the local wallet awaits a notice',()=>{
+  const r=runBacktest(tape([...book(),cmd(2,o.taker('buy',0,'BUY',.5,2)),outcome()]),
+    {until:10,scenarios:[{name:'slow',latency:{noticeMs:15}}]}).paths[0];
+  assert.equal(r.netUsd,null);
+  assert.equal(r.markets[0].reconciled,false);
+  assert.deepEqual(r.markets[0].netIfWinner,[.99,-1.01]);
+  assert.deepEqual(r.markets[0].noticedNetIfWinner,[0,0]);
+  assert.deepEqual(r.risk.endingPnlBoundsUsd,[-1.01,.99]);
+});
+test('settled drawdown tails identify the responsible finalizations and exact recovery time',()=>{
+  const a=market,b={...market,id:'two'},c={...market,id:'three'};
+  const markets=[a,b,c];
+  const inputs=markets.flatMap((m,i)=>[...book(),cmd(1,o.taker('buy'+i,0,'BUY',.5,1)),outcome(i===0?1:0,1000+10*i)]
+    .map(r=>({...r,market:m.id})));
+  const p=runBacktest({version:1,cashUsd:10,markets,inputs},exact).paths[0];
+  const s=p.risk.settled!;
+  assert.equal(s.drawdownUsd.n,3);
+  assert.equal(s.drawdownUsd.p99,.505);
+  assert.deepEqual(s.drawdownUsd.tail.map(t=>[t.market,t.value]),[[a.id,.505]]);
+  assert.equal(s.recoveredAt,1020);
+  assert.equal(s.recoveryMs,20);
+  assert.equal(p.risk.floor.drawdownUsd.p99,1.515);
+});

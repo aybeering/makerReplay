@@ -69,8 +69,14 @@ function* percentiles(p: ScenarioReport) {
     yield csv(p.name,key,s.n,s.min,s.mean,s.p50,s.p90,s.p95,s.p99,s.max,s.countAtOrAboveP99);
 }
 function* tails(p: ScenarioReport) {
-  for (const [name,s] of Object.entries(p.latencyMs)) for (const e of s.tail)
-    yield csv(p.name,name,e.market,e.id,e.at,e.value,s.p99);
+  const series:[string,string,ScenarioReport['latencyMs']['feed']|undefined][]=[];
+  for (const [key,s] of Object.entries(p.latencyMs)) series.push([key,'ms',s]);
+  const { execution:x, risk:r }=p;
+  series.push(['queueAhead','shares',x.queueAheadShares],['fillSize','shares',x.fillShares],
+    ['priceImprovement','USD/share',x.priceImprovementUsdPerShare],['marketLoss','USD',r.settled?.lossUsd],
+    ['settledDrawdown','USD',r.settled?.drawdownUsd],['floorDrawdown','USD',r.floor.drawdownUsd]);
+  for (const [name,unit,s] of series) if(s) for (const e of s.tail)
+    yield csv(p.name,name,unit,e.market,e.id,e.at,e.value,s.p99,s.n,s.countAtOrAboveP99);
 }
 function* audit(p: ScenarioReport) {
   for (const row of p.audit) yield JSON.stringify({scenario:p.name,...row})+'\n';
@@ -114,7 +120,7 @@ export function writeBacktestReport(report: BacktestReport, directory?: string) 
   save('markets.csv',combine(report,'scenario,market,openMs,endMs,finalizedMs,winner,netUsd,netIf0,netIf1,sales,merges,pairs,directional,fees,rebates,fills,makerShares,takerShares,volumeUsd,worstOpenPnlUsd,peakDirectionalShares,issues',markets));
   save('equity.csv',combine(report,'scenario,curve,atMs,market,pnlUsd,drawdownUsd',equity));
   save('latency.csv',combine(report,'scenario,metric,n,minMs,meanMs,p50Ms,p90Ms,p95Ms,p99Ms,maxMs,countAtOrAboveP99',percentiles));
-  save('tails.csv',combine(report,'scenario,metric,market,id,atMs,valueMs,p99Ms',tails));
+  save('tails.csv',combine(report,'scenario,metric,unit,market,id,atMs,value,p99,n,countAtOrAboveP99',tails));
   save('report.html',[renderReport(report)]);
   save('SHA256SUMS',saved.slice());
   return dir;
