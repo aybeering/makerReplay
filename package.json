@@ -42,6 +42,7 @@
     "build": "tsc -p tsconfig.json",
     "prepack": "npm run build",
     "backtest": "node bin/backtest.mts",
+    "studio": "node studio/scripts/studio.mts",
     "check": "tsc -p tsconfig.check.json",
     "check:package": "npm run build && node scripts/check-package.mjs"
   },
