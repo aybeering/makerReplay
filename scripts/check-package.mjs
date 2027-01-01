@@ -10,11 +10,13 @@ const run = (cwd, cmd, ...args) => execFileSync(cmd,args,{cwd,encoding:'utf8',st
 const npm = (cwd, ...args) => run(cwd,process.execPath,process.env.npm_execpath,...args);
 try {
   const [pkg]=JSON.parse(npm(process.cwd(),'pack','--json','--ignore-scripts','--pack-destination',dir));
+  const manifest=JSON.parse(readFileSync('package.json','utf8'));
+  assert.deepEqual(Object.keys(manifest.dependencies ?? {}),[],'Engine must install without runtime dependencies');
   const tracked=new Set(run(process.cwd(),'git','ls-files','-z').split('\0'));
   for (const {path} of pkg.files) {
     const source=path.startsWith('dist/') ? path.slice(5).replace(/\.(?:d\.mts|mjs)$/,'.mts') : path;
     assert.ok(tracked.has(source),'Unexpected package file '+path);
-    assert.doesNotMatch(path,/(^|\/)(?:\.env|\.git|local|reports|node_modules)(\/|$)|\.(?:log|ndjson|tgz)$/i);
+    assert.doesNotMatch(path,/(^|\/)(?:\.env|\.git|local|reports|studio|node_modules)(\/|$)|\.(?:log|ndjson|tgz)$/i);
   }
   writeFileSync(join(dir,'package.json'),'{"type":"module","private":true}\n');
   npm(dir,'install','--offline','--ignore-scripts','--no-audit','--no-fund',join(dir,pkg.filename));

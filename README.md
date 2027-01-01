@@ -30,6 +30,17 @@ Here, faster execution loses more. The range covers the selected assumptions. It
 
 When the market trades past a resting order without a print at its level, the default run flags the uncertainty. Add `--crossing-sensitivity` to compare two assumptions on each path and see the dollar difference separately. Neither assigns fills from quote movement alone. See [crossing sensitivity](docs/backtesting.md#crossing-sensitivity).
 
+## Explore results in Studio
+
+[Studio](studio/README.md) adds a strategy overview, a matched comparison and single-market order book replay. Install it separately from the repository root. The engine and its built-in report work independently.
+
+```sh
+npm ci --prefix studio
+npm run studio
+```
+
+Open `studio/dist/index.html` locally. This separate demo compares three execution policies on 52 synthetic markets. To inspect a saved run, pass its report directory to `npm run studio --` and add `--tape` with the original input for depth. **Keep generated HTML local.** It embeds report data, including any supplied audit and projected depth.
+
 ## Write one strategy
 
 The [sample factory](examples/oneOrder.mts) submits one order on the first complete book. Each path starts with fresh state. The [input](examples/publicFrames.json) uses public WebSocket frames with local receive times. The [two execution profiles](examples/scenarios.json) are editable JSON.

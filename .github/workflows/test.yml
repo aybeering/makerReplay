@@ -20,3 +20,17 @@ jobs:
       - run: npm ci --ignore-scripts --no-fund --no-audit
       - run: npm run check
       - run: npm run check:package
+
+  studio:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --prefix studio --ignore-scripts --no-fund --no-audit
+      - run: npm --prefix studio run check
+      - run: npm --prefix studio test
+      - run: npm run studio
+      - run: cd studio && npx playwright install --with-deps --only-shell chromium
+      - run: npm --prefix studio run e2e

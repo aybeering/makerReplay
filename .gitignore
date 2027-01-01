@@ -16,3 +16,10 @@ market.json
 # Generated backtest reports
 reports/
 local-demo.json
+
+# Keep locally rendered Studio pages and report exports outside source control.
+*.html
+!/studio/index.html
+summary.json
+SHA256SUMS
+*.csv
