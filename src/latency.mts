@@ -23,10 +23,13 @@ const check = (n: number) => {
 const bound = (ms: number): RequestDelay => ({ effectiveMs: ms, ackMs: ms });
 
 /** Zero is an explicit no-delay baseline. Recorded per-command evidence takes precedence. */
-export function fixedLatency(options: Partial<{ placeMs: number; cancelMs: number; noticeMs: number; minedAfterNoticeMs: number; mergeMs: number }> = {}): MakerLatency {
+export function fixedLatency(options: Partial<{ placeMs: number; placeAckMs: number; cancelMs: number; cancelAckMs: number; noticeMs: number; minedAfterNoticeMs: number; mergeMs: number }> = {}): MakerLatency {
   const place = check(options.placeMs ?? 0), cancel = check(options.cancelMs ?? 0), merge = check(options.mergeMs ?? 0);
   const noticeMs = check(options.noticeMs ?? 0), minedAfterNoticeMs = check(options.minedAfterNoticeMs ?? 0);
-  return { source: 'fixed', order: () => ({ place: bound(place), cancel: bound(cancel) }),
+  const placeAck = check(options.placeAckMs ?? place), cancelAck = check(options.cancelAckMs ?? cancel);
+  if (placeAck < place || cancelAck < cancel) throw Error('Acknowledgement cannot precede venue effect');
+  return { source: 'fixed', order: () => ({
+    place: { effectiveMs: place, ackMs: placeAck }, cancel: { effectiveMs: cancel, ackMs: cancelAck } }),
     fill: () => ({ noticeMs, minedAfterNoticeMs }), merge: () => merge };
 }
 

@@ -1,3 +1,7 @@
+export { orders } from './contracts.mts';
+export type { PassiveOrder, ImmediateOrder, KnownMarket, Audit } from './contracts.mts';
+export type { BookSnapshot } from './makerQueue.mts';
+export type { Leg } from './wallet.mts';
 export { replayMaker } from './replay.mts';
 export type { MakerAction, MakerDecision, MakerInput, MakerMarket, MakerObservation, MakerRequestEvidence, MakerStrategy, ReplayOptions } from './replay.mts';
 export type { MarketEvent, Side } from './makerQueue.mts';

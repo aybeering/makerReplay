@@ -1,6 +1,6 @@
 import { MakerActivity } from './activity.mts';
 import type { Activity, ActivityOptions } from './activity.mts';
-import type { MakerInput, MakerMarket } from './replay.mts';
+import type { MakerInput, MakerMarket } from './contracts.mts';
 import type { CongestionProfile } from './latency.mts';
 
 export type DispatchMeasurement = { id: string; market: string; method: 'place' | 'cancel'; at: number;
