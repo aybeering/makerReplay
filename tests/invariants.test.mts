@@ -93,3 +93,29 @@ test('seeded mixed orders conserve cash and both conditional payouts with delaye
     assert.equal(r.wallet.pendingSaleUsd,0);
   }
 });
+
+test('an early cancel missing the order cannot release cash reserved by a still live quote',()=>{
+  const inputs=[...book(),
+    {...cmd(1,orders.maker('bid',0,'BUY',.4,5)),timing:{effectiveAt:10,ackAt:14}} as MakerInput,
+    {...cmd(2,orders.cancel('bid')),timing:{effectiveAt:5,ackAt:20}} as MakerInput,
+    cmd(25,orders.taker('second',0,'BUY',.5,2)),print(30,.4,5),outcome(1)];
+  const p=runBacktest({...data(inputs),cashUsd:2},one).paths[0];
+  assert.deepEqual(p.markets[0].issues,['cancelBeforeObservedAdmission']);
+  assert.equal(p.wallet.cashUsd,0);
+  assert.equal(p.wallet.reservedUsd,0);
+  assert.equal(p.execution.reasons.cash,1);
+  assert.equal(p.execution.makerShares,5);
+});
+test('a matching print and a same-time absolute depth update remove volume only once',()=>{
+  const update=feed({type:'price_change',assetId:'a',timestamp:5,changes:[{side:'SELL',price:.6,size:3}]});
+  const trade=feed({type:'last_trade_price',assetId:'a',timestamp:5,side:'BUY',price:.6,size:1,executionId:'event'});
+  for(const pair of [[trade,update],[update,trade]]) {
+    const path=runBacktest(data([...book(),...pair,cmd(20,orders.taker('buyer',0,'BUY',.6,6)),outcome()]),one).paths[0];
+    assert.equal(path.execution.takerShares,5);
+    assert.equal(path.execution.partial,1);
+  }
+});
+test('a single execution ID with conflicting size is a data problem',()=>{
+  const r=runBacktest(data([...book(),print(10,.35,2),print(10,.35,3),outcome()]),one);
+  assert.deepEqual(r.paths[0].markets[0].issues,['conflictingPrintIdentity']);
+});

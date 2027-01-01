@@ -37,6 +37,9 @@ class NativeBook {
 export class BinaryBook {
   private used = { BUY: new Map<number, number>(), SELL: new Map<number, number>() };
   private prints = { BUY: new Map<number, number>(), SELL: new Map<number, number>() };
+  private publishedAt = { BUY: new Map<number, number>(), SELL: new Map<number, number>() };
+  private snapshotAt = -Infinity;
+  private identified = new Map<string, string>();
   private native = [new NativeBook(), new NativeBook()];
   private resting = new Set<ReturnType<MakerQueue['place']>>();
   private coarseIds = new Map<string, { leg: number; affected: boolean }>();
@@ -56,7 +59,10 @@ export class BinaryBook {
   }
   disconnect() {
     this.native = [new NativeBook(), new NativeBook()];
-    for (const side of ['BUY', 'SELL'] as const) { this.used[side].clear(); this.prints[side].clear(); }
+    for (const side of ['BUY', 'SELL'] as const) {
+      this.used[side].clear(); this.prints[side].clear(); this.publishedAt[side].clear();
+    }
+    this.snapshotAt = -Infinity;
     this.queue.invalidate(this.tokens[0]);
   }
   place(intent: Intent, at: number, afterSweep = false) {
@@ -145,7 +151,12 @@ export class BinaryBook {
       const norm = yesOrder(leg, e.side, e.price);
       const evidence = printIdentity(e, leg);
       const makerSide = e.makerSide ? yesOrder(leg, e.makerSide, e.price).side : flip(norm.side);
-      if (!e.executionId) {
+      if (e.executionId) {
+        const trade = [norm.side,makerSide,tick(norm.price),micro(e.size)].join('/');
+        const prev = this.identified.get(evidence);
+        if (prev && prev !== trade) onIssue('conflictingPrintIdentity');
+        this.identified.set(evidence,trade);
+      } else {
         const affected = Array.from(this.resting).some(o => o.status === 'resting' && o.side === makerSide &&
           (makerSide === 'BUY' ? o.price >= norm.price : o.price <= norm.price));
         const earlier = this.coarseIds.get(evidence);
@@ -154,7 +165,9 @@ export class BinaryBook {
       }
       if (!this.queue.event({ ...e, ...stamp, ...norm, makerSide, executionId: evidence })) return;
       const px = tick(norm.price);
-      this.prints[makerSide].set(px, (this.prints[makerSide].get(px) ?? 0) + micro(e.size));
+      // A same-timestamp absolute update is authoritative regardless of frame order.
+      if (this.snapshotAt !== e.timestamp && this.publishedAt[makerSide].get(px) !== e.timestamp)
+        this.prints[makerSide].set(px, (this.prints[makerSide].get(px) ?? 0) + micro(e.size));
       const through: string[] = [];
       for (const order of this.resting) {
         if (order.status !== 'resting') this.resting.delete(order);
@@ -178,6 +191,7 @@ export class BinaryBook {
     };
     if (e.type === 'book' || (e.type === 'price_change' && e.changes.length)) b.depthAt = e.timestamp;
     if (e.type === 'book') {
+      this.snapshotAt = e.timestamp;
       b.top = {};
       for (const [side, levels] of [['BUY', e.bids], ['SELL', e.asks]] as const) {
         b.levels[side].clear();
@@ -206,6 +220,7 @@ export class BinaryBook {
         if (c.bestAsk !== undefined) b.top.SELL = tick(c.bestAsk) < 10_000 && tick(c.bestAsk) > 0 ? tick(c.bestAsk) : null;
         const norm = yesOrder(leg, c.side, Number(c.price));
         this.refresh(norm.side, tick(norm.price));
+        this.publishedAt[norm.side].set(tick(norm.price),e.timestamp);
         return { ...norm, size: this.depth(norm.side, tick(norm.price)) };
       });
       if (!this.ready) return;

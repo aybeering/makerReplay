@@ -86,7 +86,7 @@ export function replayMaker(options: ReplayOptions) {
   const audit: Audit[] = [], commands: MakerInput[] = [];
   const globallyUsed = new Set<string>(), receipts = new Set<string>(), chain = new Map<string, Op>();
   const receiptEvidence = new Map<string,string>();
-  let orderIndex = 0, fillIndex = 0, mergeIndex = 0, decisionCount = 0;
+  let orderIndex = 0, fillIndex = 0, mergeIndex = 0, decisionCount = 0, decisionTime = -Infinity;
   const { stage, later, run } = timeline();
   const until = options.until ?? (options.drain ? Infinity : options.inputs.reduce((last, e) => Math.max(last, e.at), -Infinity));
   const recorded = (market: Market, at: number, kind: string, fields: Record<string, unknown> = {}) => {
@@ -100,7 +100,8 @@ export function replayMaker(options: ReplayOptions) {
     const snapshot = () => market.local?.ready ? structuredClone(market.local.queue.snapshot(market.spec.tokens[0])) : null;
     for (const decision of options.strategy(structuredClone(observation), () => wallet.view(market.pos), market.known, snapshot) ?? []) {
       if (!(Number.isFinite(decision.afterMs) && decision.afterMs >= 0)) throw Error('Specify a nonnegative observation-to-intent delay');
-      if (++decisionCount > 1_000_000) throw Error('Strategy exceeded one million decisions. Check for a callback loop');
+      if (at !== decisionTime) { decisionTime = at; decisionCount = 0; }
+      if (++decisionCount > 10_000) throw Error('More than 10,000 decisions at one timestamp. Check for a callback loop');
       const action = structuredClone(decision.action);
       checkInput({ kind: 'command', at, market: market.spec.id, action }, market.spec);
       const sentAt = at + decision.afterMs;
@@ -250,10 +251,12 @@ export function replayMaker(options: ReplayOptions) {
           else if (timing) market.issues.add('cancelBeforeObservedAdmission');
         });
         later(ackAt, 3, () => {
-          if (!order.venue || order.venue.status === 'rejected') return;
+          if (!order.venue || order.venue.status === 'rejected') { order.cancelSent = false; return; }
           if (rejected) { order.cancelSent = false; notice(market, ackAt, {kind:'cancelResult',id,status:'recordedRejection'}); return; }
+          const stillLive = order.venue.status === 'resting';
+          if (stillLive) order.cancelSent = false;
           notice(market, ackAt, { kind: 'cancelResult', id, status: order.venue.status === 'cancelled' ? 'cancelled' : 'notCancelled' });
-          reconcile(market, order, ackAt);
+          if (!stillLive) reconcile(market, order, ackAt);
         });
       };
       if (sentAt === at) send(); else later(sentAt, 4, send);
@@ -305,11 +308,12 @@ export function replayMaker(options: ReplayOptions) {
     const { effectiveAt, ackAt, audit: times } = requestTimes(at, delays.place, timing);
     const order: Order = { post: action, delays, ackAt, index, lastReportAt: at, noticedQty: 0, matchedQty: 0, aggressiveQty: 0, aggressiveCost: 0, reserved, cancelSent: false, closed: false };
     market.orders.set(id, order);
-    recorded(market, at, 'placeIntent', { ...action, kind: 'placeIntent', route: action.kind, reservedUsd: units(reserved), ...times });
+    recorded(market, at, 'placeIntent', { ...action, route: action.kind, reservedUsd: units(reserved), ...times });
     if (!Number.isFinite(ackAt)) { market.issues.add('unconfirmedPlacement'); return; }
     let status = 'expired';
     later(effectiveAt, 2, () => {
       const ageMs = market.book.age(effectiveAt);
+      const arrival = recorded(market, effectiveAt, 'arrival', { id, ageMs, tickSize: market.spec.tickSize });
       const violation = ruleViolation(action, market.spec, effectiveAt);
       if (timing?.ackAt != null && timing.rejected) status = 'recordedRejection';
       else if (effectiveAt >= market.spec.endMs || order.closed) status = 'expired';
@@ -337,8 +341,7 @@ export function replayMaker(options: ReplayOptions) {
       }
       if (timing?.ackAt != null && timing.rejected === false && !['resting','filled','partial'].includes(status))
         market.issues.add('admissionDisagreesWithBook');
-      recorded(market, effectiveAt, 'arrival', { id, status, ageMs, tickSize: market.spec.tickSize,
-        ahead: order.venue?.queueAheadAtArrival ?? null });
+      Object.assign(arrival, {status,ahead:order.venue?.queueAheadAtArrival ?? null});
     });
     later(ackAt, 3, () => {
       if (action.kind === 'place' && action.postOnly === false && action.side === 'BUY' && status === 'resting' && !order.closed) {
