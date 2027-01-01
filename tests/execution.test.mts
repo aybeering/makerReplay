@@ -142,3 +142,23 @@ test('the guarded USD amount must encode at least the minimum number of shares',
   const coarse=run([...book(),cmd(1,o.buyUsd('rounding',0,.7,.02)),outcome()],{markets:[{...market,tickSize:.1,minSize:.01}]});
   assert.deepEqual(statuses(coarse),['venueRules']);
 });
+
+test('a maker joining after our sweep cannot queue behind the same shares twice',()=>{
+  const trade=feed({type:'last_trade_price',side:'BUY',assetId:'a',price:.5,size:1,timestamp:5,executionId:'p'});
+  for(const repeat of [[],book(2)]) {
+    const r=run([...book(),cmd(1,o.taker('take',0,'BUY',.5,2)),...repeat,
+      cmd(3,o.maker('post',0,'SELL',.5,1)),trade,outcome()],{mirroredDepth:true});
+    assert.equal(r.audit.find(e=>e.kind==='arrival'&&e.id==='post')?.ahead,0);
+    assert.deepEqual(matches(r),[['take',.5,2,.01],['post',.5,1,0]]);
+  }
+  const partial=run([...book(),cmd(1,o.taker('take',0,'BUY',.5,1)),
+    cmd(3,o.maker('post',1,'BUY',.5,1)),trade,outcome()],{mirroredDepth:true});
+  assert.equal(partial.audit.find(e=>e.kind==='arrival'&&e.id==='post')?.ahead,1);
+  assert.deepEqual(matches(partial),[['take',.5,1,.005]]);
+});
+test('post-only sees a price cleared by a public execution until the next absolute update',()=>{
+  const trade=feed({type:'last_trade_price',side:'BUY',assetId:'a',price:.5,size:2,timestamp:5,executionId:'p'});
+  const r=run([...book(),trade,cmd(6,o.maker('first',0,'BUY',.5,1)),cmd(7,o.cancel('first')),
+    ...book(8),cmd(9,o.maker('second',0,'BUY',.5,1)),outcome()],{mirroredDepth:true});
+  assert.deepEqual(statuses(r),['accepted','postOnlyCrossed']);
+});

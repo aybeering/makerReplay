@@ -2,7 +2,7 @@ import { MakerQueue, initialProfile } from './makerQueue.mts';
 import type { QueueProfile } from './makerQueue.mts';
 import type { ImmediateOrder } from './contracts.mts';
 import type { Liquidity } from './taker.mts';
-import { micro } from './wallet.mts';
+import { micro, units } from './wallet.mts';
 import type { Intent, MarketEvent, Side } from './makerQueue.mts';
 
 const tick = (p: number | string) => Math.round(Number(p) * 10_000);
@@ -71,9 +71,11 @@ export class BinaryBook {
     const leg = this.tokens.indexOf(intent.assetId);
     const normalized = yesOrder(leg, intent.side, intent.price);
     // Historical L2 still shows levels removed by our own earlier sweeps.
-    const cleared = this.used[flip(normalized.side)].size > 0 && !this.wouldCross(normalized,1);
+    const contra = flip(normalized.side);
+    const cleared = (this.used[contra].size > 0 || this.prints[contra].size > 0) && !this.wouldCross(normalized,1);
+    const swept = units(this.used[normalized.side].get(tick(normalized.price)) ?? 0);
     const order = this.queue.place({ ...intent, assetId: this.tokens[0], ...normalized },
-      at, afterSweep || cleared ? at : undefined);
+      at, afterSweep || cleared ? at : undefined, swept);
     this.queue.advance(at);
     if (order.status === 'resting') this.resting.add(order);
     return order;
@@ -94,7 +96,7 @@ export class BinaryBook {
     for (const o of this.resting) {
       if (o.status !== 'resting') this.resting.delete(o);
       else if (o.side === 'BUY' ? bestAsk !== null && bestAsk <= o.price : bestBid !== null && bestBid >= o.price) {
-        if (!this.used[flip(o.side)].size || this.wouldCross(o,fraction)) ids.push(o.id);
+        if (this.wouldCross(o,fraction)) ids.push(o.id);
       }
     }
     return ids;
