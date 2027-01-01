@@ -1,0 +1,21 @@
+{
+  "tickPolicy": "events",
+  "operations": "model",
+  "redemption": "model",
+  "scenarios": [
+    {
+      "name": "Visible depth",
+      "makerDepth": "overlap",
+      "takerDepthFraction": 1,
+      "maxBookAgeMs": 2000,
+      "latency": { "placeMs": 80, "placeAckMs": 160, "cancelMs": 80, "noticeMs": 120, "minedAfterNoticeMs": 1000 }
+    },
+    {
+      "name": "Reduced depth",
+      "makerDepth": "sum",
+      "takerDepthFraction": 0.5,
+      "maxBookAgeMs": 2000,
+      "latency": { "placeMs": 240, "placeAckMs": 480, "cancelMs": 240, "noticeMs": 350, "minedAfterNoticeMs": 2000 }
+    }
+  ]
+}

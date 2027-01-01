@@ -19,13 +19,20 @@
     "maker-backtest": "./dist/bin/backtest.mjs"
   },
   "files": [
-    "dist",
+    "dist/src",
+    "dist/bin",
     "src",
     "bin",
     "docs",
-    "examples",
+    "examples/elevenShares.json",
+    "examples/elevenShares.mts",
+    "examples/oneOrder.mts",
+    "examples/publicFrames.json",
+    "examples/scenarios.json",
     "tests",
+    "scripts/check-package.mjs",
     "tsconfig.json",
+    "tsconfig.check.json",
     "README.zh-CN.md"
   ],
   "scripts": {
@@ -34,7 +41,8 @@
     "build": "tsc -p tsconfig.json",
     "prepack": "npm run build",
     "backtest": "node bin/backtest.mts",
-    "check": "tsc -p tsconfig.check.json"
+    "check": "tsc -p tsconfig.check.json",
+    "check:package": "npm run build && node scripts/check-package.mjs"
   },
   "devDependencies": {
     "@types/node": "24.10.0",

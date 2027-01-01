@@ -71,3 +71,13 @@ test('the CLI factory is local, initialized per path and pinned by a content has
   assert.equal(summary.metadata.strategyId,createHash('sha256').update(strategy).digest('hex'));
   assert.equal(summary.paths[0].netUsd,.495);
 });
+
+test('the documented example accepts raw market frames and reports both roles on the same order',t=>{
+  const d=dir(t);
+  const p=run(d,file('../examples/publicFrames.json'),'--strategy',file('../examples/oneOrder.mts'),
+    '--config',file('../examples/scenarios.json'),'--out','example');
+  assert.equal(p.status,0,p.stderr);
+  const r=JSON.parse(read(join(d,'example'),'summary.json'));
+  assert.deepEqual(r.paths.map((s:typeof r.paths[0])=>[s.execution.takerShares,s.execution.makerShares,s.netUsd]),
+    [[2,3,-2.60998],[1,3,-2.08499]]);
+});

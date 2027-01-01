@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "cashUsd": 10,
+  "markets": [
+    { "id": "example", "tokens": ["a","b"], "openMs": 0, "endMs": 10000, "minSize": 5, "tickSize": 0.01, "takerFeeRate": 0.02 }
+  ],
+  "inputs": [
+    { "kind": "public", "market": "example", "at": 20, "frame": [
+      { "event_type": "book", "market": "example", "asset_id": "a", "timestamp": "10",
+        "bids": [{"price":"0.48","size":"3"}], "asks": [{"price":"0.52","size":"2"}] },
+      { "event_type": "book", "market": "example", "asset_id": "b", "timestamp": "10",
+        "bids": [{"price":"0.48","size":"2"}], "asks": [{"price":"0.52","size":"3"}] }
+    ] },
+    { "kind": "public", "market": "example", "at": 1250, "frame":
+      { "event_type": "last_trade_price", "asset_id": "a", "timestamp": "1200",
+        "side": "SELL", "price": "0.52", "size": "3", "executionId": "trade-1" }
+    },
+    { "kind": "public", "market": "example", "at": 10100, "frame":
+      { "event_type": "market_resolved", "market": "example", "winning_asset_id": "b", "timestamp": "10100" }
+    }
+  ]
+}
