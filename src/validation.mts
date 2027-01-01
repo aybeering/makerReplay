@@ -14,7 +14,7 @@ export const quantity = (v: unknown) => decimal(v) && Number(v) >= 0 && quantize
 const bookLevel = (v: unknown) => object(v) && price(v.price) && Number(v.price) > 0 && Number(v.price) < 1 && quantity(v.size) &&
   (v.ownSize === undefined || (number(v.ownSize) && quantity(v.ownSize) && v.ownSize <= Number(v.size)));
 const actionFields = new Map<string,string[]>([
-  ['place',['leg','side','price','size','expirationMs']],
+  ['place',['leg','side','price','size','expirationMs','postOnly']],
   ['take',['leg','side','price','size','amountUsd','timeInForce']],
   ['split',['size','upBasis']], ['merge',['size']], ['cancel',[]],
 ]);
@@ -25,6 +25,7 @@ export function checkMarket(value: unknown): asserts value is MakerMarket {
   requireValue(number(value.openMs) && number(value.endMs) && value.endMs > value.openMs &&
     number(value.minSize) && value.minSize > 0 && step(value.tickSize), 'market times or rules');
   requireValue((value.takerFeeRate === undefined || (number(value.takerFeeRate) && quantity(value.takerFeeRate) && value.takerFeeRate <= 1)) &&
+    (value.takerFeeExponent === undefined || value.takerFeeExponent === 1 || value.takerFeeExponent === 2) &&
     (value.minBuyUsd === undefined || (number(value.minBuyUsd) && quantity(value.minBuyUsd))), 'market fee or minimum');
   requireValue((value.quoteFromMs === undefined || (number(value.quoteFromMs) && value.quoteFromMs < value.endMs)) &&
     (value.slug === undefined || name(value.slug)), 'market metadata');
@@ -55,7 +56,8 @@ export function checkInput(value: unknown, spec: MakerMarket): asserts value is 
       const allowed = actionFields.get(String(a.kind));
       requireValue(allowed && Object.keys(a).every(k=>k==='kind'||k==='id'||allowed.includes(k)), 'command fields');
       if (a.kind === 'place') requireValue(leg(a.leg) && side(a.side) && number(a.price) && number(a.size) &&
-        (a.expirationMs === undefined || number(a.expirationMs)) && a.amountUsd === undefined, 'place command');
+        (a.expirationMs === undefined || number(a.expirationMs)) && (a.postOnly === undefined || typeof a.postOnly === 'boolean') &&
+        a.amountUsd === undefined, 'place command');
       else if (a.kind === 'take') requireValue(leg(a.leg) && side(a.side) && number(a.price) && a.expirationMs === undefined &&
         (a.timeInForce === 'FAK' || a.timeInForce === 'FOK') && ((number(a.size) && a.amountUsd === undefined) ||
         (a.side === 'BUY' && number(a.amountUsd) && a.size === undefined)), 'take command');

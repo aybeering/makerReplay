@@ -7,10 +7,14 @@ export interface MakerMarket {
   quoteFromMs?: number;
   /** Decimal fraction, e.g. 0.02 for 2%. Required for taker orders, including zero. */
   takerFeeRate?: number;
+  /** Optional historical curve. The default exponent is 1. */
+  takerFeeExponent?: 1 | 2;
   minBuyUsd?: number;
 }
 export type PassiveOrder = {
   kind: 'place'; id: string; leg: Leg; side: Side; price: number; size: number;
+  /** Omitted means maker-only for compatibility. False crosses first and posts the remainder. */
+  postOnly?: boolean;
   /** Signed GTD expiration in milliseconds. The venue stops matching 60 s earlier. */
   expirationMs?: number;
 };
@@ -51,6 +55,8 @@ export type MakerStrategy = (event: MakerObservation, wallet: () => ReturnType<R
 
 /** Common constructors for callbacks. Prices always refer to the requested native token. */
 export const orders = {
+  limit: (id: string, leg: Leg, side: Side, price: number, size: number, expirationMs?: number): PassiveOrder =>
+    ({ kind: 'place', id, leg, side, price, size, postOnly:false, ...(expirationMs === undefined ? {} : { expirationMs }) }),
   maker: (id: string, leg: Leg, side: Side, price: number, size: number, expirationMs?: number): PassiveOrder =>
     ({ kind: 'place', id, leg, side, price, size, ...(expirationMs === undefined ? {} : { expirationMs }) }),
   taker: (id: string, leg: Leg, side: Side, price: number, size: number, timeInForce: 'FAK' | 'FOK' = 'FAK'): ImmediateOrder =>

@@ -1,7 +1,8 @@
 import { initialProfile } from './makerQueue.mts';
 import type { Ticket } from './makerQueue.mts';
 import { checkInput } from './validation.mts';
-import { buyReserve, sweep } from './taker.mts';
+import { admit, immediatePart } from './admission.mts';
+import { buyReserve } from './taker.mts';
 import type { Execution } from './taker.mts';
 import { timeline } from './clock.mts';
 import { ruleViolation } from './rules.mts';
@@ -17,12 +18,12 @@ export type * from './contracts.mts';
 
 type Post = Extract<MakerAction, {kind: 'place' | 'take'}>;
 type Order = { post: Post; delays: ReturnType<MakerLatency['order']>; ackAt: number;
-  index: number; lastReportAt: number; venue?: Ticket; noticedQty: number; matchedQty: number;
+  index: number; lastReportAt: number; venue?: Ticket; noticedQty: number; matchedQty: number; aggressiveQty: number; aggressiveCost: number;
   reserved: number; cancelSent: boolean; closed: boolean };
 type Op = { action: Extract<MakerAction, {kind: 'split' | 'merge'}>; market: string; reservedFee: number };
 const validQty = (v: number) => Number.isFinite(v) && v > 0 && quantized(v, 1e6);
-function knownRules({id,tokens,openMs,endMs,tickSize,minSize,quoteFromMs,slug,takerFeeRate,minBuyUsd}: MakerMarket) {
-  return Object.freeze({id,openMs,endMs,tickSize,minSize,quoteFromMs,slug,takerFeeRate,minBuyUsd,
+function knownRules({id,tokens,openMs,endMs,tickSize,minSize,quoteFromMs,slug,takerFeeRate,takerFeeExponent,minBuyUsd}: MakerMarket) {
+  return Object.freeze({id,openMs,endMs,tickSize,minSize,quoteFromMs,slug,takerFeeRate,takerFeeExponent,minBuyUsd,
     tokens:Object.freeze([...tokens] as [string,string])});
 }
 function requestTimes(sent: number, sampled: RequestDelay, observed?: MakerRequestEvidence) {
@@ -158,8 +159,10 @@ export function replayMaker(options: ReplayOptions) {
     const reportAt = Math.max(receivedAt, exchangeAt + delay.noticeMs);
     const minedAt = reportAt + delay.minedAfterNoticeMs;
     const price = execution?.price ?? post.price, fee = execution?.fee ?? 0;
-    const value = execution?.value ?? (notional(price, order.matchedQty + qty) - notional(price, order.matchedQty));
-    const liquidity = post.kind === 'take' ? 'taker' : 'maker';
+    const passive = order.matchedQty - order.aggressiveQty;
+    const value = execution?.value ?? (notional(price, passive + qty) - notional(price, passive));
+    const liquidity = execution ? 'taker' : 'maker';
+    if (execution) { order.aggressiveQty += qty; order.aggressiveCost += value + fee; }
     order.matchedQty += qty;
     order.lastReportAt = Math.max(order.lastReportAt, reportAt);
     market.unmined++;
@@ -169,7 +172,7 @@ export function replayMaker(options: ReplayOptions) {
       order.noticedQty += qty;
       if (post.side === 'BUY') order.reserved -= value + fee;
       wallet.fill(market.pos, post.side, post.leg, qty, value, fee);
-      if (post.kind === 'place' && order.noticedQty === micro(post.size)) order.closed = true;
+      if (post.kind === 'place' && order.noticedQty === micro(post.size)) release(market,order);
       notice(market, reportAt, { kind: 'fillNotice', id: post.id, leg: post.leg, side: post.side, liquidity,
         price, size: units(qty), feeUsd: units(fee), matchTimeMs: Math.floor(exchangeAt / 1000) * 1000 });
       later(minedAt, 3, () => {
@@ -292,14 +295,15 @@ export function replayMaker(options: ReplayOptions) {
     }
     if (!(action.price > 0 && action.price < 1) || (action.leg !== 0 && action.leg !== 1) ||
         (action.side !== 'BUY' && action.side !== 'SELL')) { reject('order'); return; }
-    if (action.kind === 'take' && market.spec.takerFeeRate === undefined)
+    const immediate = immediatePart(action);
+    if (immediate && market.spec.takerFeeRate === undefined)
       throw Error('Set takerFeeRate on market ' + market.spec.id + ' (explicit zero for fee-free trading)');
-    const reserved = action.side === 'SELL' ? 0 : action.kind === 'take'
-      ? buyReserve(action, market.spec.takerFeeRate!) : notional(action.price, qty);
+    const reserved = action.side === 'SELL' ? 0 : immediate
+      ? buyReserve(immediate, market.spec.takerFeeRate!, market.spec.takerFeeExponent) : notional(action.price, qty);
     if (!wallet.lock(market.pos, action.side, action.leg, qty, reserved)) { reject(action.side === 'BUY' ? 'cash' : 'shares'); return; }
     const index = orderIndex++, delays = latency.order(index, dispatch(at));
     const { effectiveAt, ackAt, audit: times } = requestTimes(at, delays.place, timing);
-    const order: Order = { post: action, delays, ackAt, index, lastReportAt: at, noticedQty: 0, matchedQty: 0, reserved, cancelSent: false, closed: false };
+    const order: Order = { post: action, delays, ackAt, index, lastReportAt: at, noticedQty: 0, matchedQty: 0, aggressiveQty: 0, aggressiveCost: 0, reserved, cancelSent: false, closed: false };
     market.orders.set(id, order);
     recorded(market, at, 'placeIntent', { ...action, kind: 'placeIntent', route: action.kind, reservedUsd: units(reserved), ...times });
     if (!Number.isFinite(ackAt)) { market.issues.add('unconfirmedPlacement'); return; }
@@ -313,19 +317,14 @@ export function replayMaker(options: ReplayOptions) {
       else if (ageMs === null) { status = 'bookUnknown'; market.issues.add(status); }
       else if (market.book.crossed) { status = 'crossedBook'; market.issues.add(status); }
       else if (ageMs > (options.maxBookAgeMs ?? Infinity)) { status = 'staleBook'; market.issues.add(status); }
-      else if (action.kind === 'take') {
-        const levels = market.book.liquidity(action, options.takerDepthFraction ?? 1);
-        if (levels === null) { status = 'inconsistentDepth'; market.issues.add(status); }
-        else {
-          const result = sweep(action, levels, market.spec.takerFeeRate!, reserved);
-          status = result.status;
-          if (status === 'feeReserve') market.issues.add(status);
-          for (const exec of result.fills) fill(market, order, units(exec.quantity), effectiveAt, effectiveAt, 'arrivalDepth', exec);
-        }
-      } else {
-        order.venue = market.book.place({ id, assetId: market.spec.tokens[action.leg], side: action.side, price: action.price, size: action.size }, effectiveAt);
-        status = order.venue.status === 'rejected' ? 'postOnlyCrossed' : 'resting';
-        if (status === 'resting' && action.expirationMs !== undefined && action.expirationMs - 60_000 < market.spec.endMs) {
+      else {
+        const result = admit(action,market.spec,market.book,effectiveAt,reserved,options.takerDepthFraction ?? 1);
+        status = result.status;
+        if (result.issue) market.issues.add(result.issue);
+        order.venue = result.ticket;
+        for (const exec of result.fills)
+          fill(market, order, units(exec.quantity), effectiveAt, effectiveAt, 'arrivalDepth', exec);
+        if (status === 'resting' && action.kind === 'place' && action.expirationMs !== undefined && action.expirationMs - 60_000 < market.spec.endMs) {
           const expires = action.expirationMs - 60_000;
           later(expires, -1, () => {
             if (order.venue?.status !== 'resting') return;
@@ -342,7 +341,13 @@ export function replayMaker(options: ReplayOptions) {
         ahead: order.venue?.queueAheadAtArrival ?? null });
     });
     later(ackAt, 3, () => {
-      if (action.kind === 'take' && order.matchedQty) reconcile(market, order, ackAt);
+      if (action.kind === 'place' && action.postOnly === false && action.side === 'BUY' && status === 'resting' && !order.closed) {
+        const improvement = reserved - order.aggressiveCost - notional(action.price,micro(action.size)-order.aggressiveQty);
+        if (improvement < 0 || improvement > order.reserved) throw Error('Insufficient order reservation');
+        wallet.reservedCash -= improvement;
+        order.reserved -= improvement;
+      }
+      if (status !== 'resting' && order.matchedQty) reconcile(market, order, ackAt);
       else if (status !== 'resting') { release(market, order); applyPayouts(market, ackAt); }
       notice(market, ackAt, { kind: 'placeResult', id, status: status === 'resting' ? 'accepted' : status });
     });
@@ -371,7 +376,7 @@ export function replayMaker(options: ReplayOptions) {
         if (market.orders.size && market.crossCheckedAt !== exchangeAt && input.event.type !== 'last_trade_price') {
           market.crossCheckedAt = exchangeAt;
           later(exchangeAt, 1, () => {
-            const ids = market.book.crossedResting().filter(id => !market.crossedOrders.has(id));
+            const ids = market.book.crossedResting(options.takerDepthFraction).filter(id => !market.crossedOrders.has(id));
             if (!ids.length) return;
             for (const id of ids) market.crossedOrders.add(id);
             market.issues.add('restingQuoteCrossedWithoutPrint');

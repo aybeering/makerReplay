@@ -83,3 +83,30 @@ test('fees have an exact five-decimal half-up boundary', () => {
   assert.equal(tradingFee(1000,.5,.02),10);
   assert.equal(tradingFee(100_000_000,.5,.05),1_250_000);
 });
+
+test('one GTC can cross, rest at the original limit, and finish on a print with no maker fee',()=>{
+  const r=run([...book(),cmd(1,o.limit('mixed',0,'BUY',.55,5)),...book(2),print(10,.55,3),outcome()]);
+  assert.deepEqual(matches(r),[['mixed',.5,2,.01],['mixed',.55,3,0]]);
+  assert.deepEqual(r.audit.filter(e=>e.kind==='match').map(e=>e.liquidity),['taker','maker']);
+  assert.equal(r.scoredNetExRebate,2.34);
+  assert.equal(r.cashUsd,12.34);
+  assert.equal(r.reservedUsd,0);
+});
+test('a partially marketable limit returns price improvement and preserves cash only for its remainder',()=>{
+  const inputs=[...book(),cmd(1,o.limit('mixed',0,'BUY',.55,5)),cmd(80,o.cancel('mixed')),outcome(1)];
+  const before=run(inputs,{until:50});
+  assert.equal(before.availableUsd,7.34);
+  assert.equal(before.reservedUsd,1.65);
+  const final=run(inputs);
+  assert.equal(final.cashUsd,8.99);
+  assert.equal(final.reservedUsd,0);
+  assert.deepEqual(matches(final),[['mixed',.5,2,.01]]);
+});
+test('marketable limits settle after delayed acknowledgements, including both sides and a historical fee curve',()=>{
+  const r=run([...book(),cmd(1,o.limit('buy',0,'BUY',.6,4)),cmd(100,o.limit('exit',0,'SELL',.3,4)),outcome()],{
+    markets:[{...market,takerFeeExponent:2}],latency:fixedLatency({placeAckMs:60,noticeMs:10,minedAfterNoticeMs:10}),
+  });
+  assert.deepEqual(matches(r),[['buy',.5,2,.0025],['buy',.6,2,.0023],['exit',.35,4,.00414]]);
+  assert.equal(r.scoredNetExRebate,-.80894);
+  assert.equal(r.availableUsd,9.19106);
+});

@@ -35,7 +35,7 @@ test('unknown policy fields never silently turn into different orders or expose 
     if(e.kind==='signal') return [{afterMs:0,action:orders.maker('x',0,'BUY',.38,2)}];
   }});
   assert.equal(rows.paths[0].execution.resting,1);
-  const a={...orders.maker('x',0,'BUY',.38,2),postOnly:false};
+  const a={...orders.maker('x',0,'BUY',.38,2),unrecognizedInstruction:true};
   assert.throws(()=>parseTape(data([cmd(1,a)])),/command fields/);
 });
 test('a tiny uncertain queue cannot cause fractional microshares or overfill',()=>{

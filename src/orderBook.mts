@@ -59,9 +59,13 @@ export class BinaryBook {
     for (const side of ['BUY', 'SELL'] as const) { this.used[side].clear(); this.prints[side].clear(); }
     this.queue.invalidate(this.tokens[0]);
   }
-  place(intent: Intent, at: number) {
+  place(intent: Intent, at: number, afterSweep = false) {
     const leg = this.tokens.indexOf(intent.assetId);
-    const order = this.queue.place({ ...intent, assetId: this.tokens[0], ...yesOrder(leg, intent.side, intent.price) }, at);
+    const normalized = yesOrder(leg, intent.side, intent.price);
+    // Historical L2 still shows levels removed by our own earlier sweeps.
+    const cleared = this.used[flip(normalized.side)].size > 0 && !this.wouldCross(normalized,1);
+    const order = this.queue.place({ ...intent, assetId: this.tokens[0], ...normalized },
+      at, afterSweep || cleared ? at : undefined);
     this.queue.advance(at);
     if (order.status === 'resting') this.resting.add(order);
     return order;
@@ -71,13 +75,19 @@ export class BinaryBook {
     this.queue.advance(at);
     this.resting.delete(this.queue.orders.get(id)!);
   }
-  crossedResting() {
+  private wouldCross({side,price}: Pick<Intent,'side'|'price'>, fraction: number) {
+    const levels = this.liquidity({leg:0,side,price},fraction);
+    return !levels || levels.some(l => (l.self || l.available>0) && (side==='BUY' ? l.price <= price : l.price >= price));
+  }
+  crossedResting(fraction = 1) {
     const ids: string[] = [];
     if (!this.ready || !this.resting.size) return ids;
     const { bestBid, bestAsk } = this.queue.top(this.tokens[0]);
     for (const o of this.resting) {
       if (o.status !== 'resting') this.resting.delete(o);
-      else if (o.side === 'BUY' ? bestAsk !== null && bestAsk <= o.price : bestBid !== null && bestBid >= o.price) ids.push(o.id);
+      else if (o.side === 'BUY' ? bestAsk !== null && bestAsk <= o.price : bestBid !== null && bestBid >= o.price) {
+        if (!this.used[flip(o.side)].size || this.wouldCross(o,fraction)) ids.push(o.id);
+      }
     }
     return ids;
   }
@@ -96,7 +106,7 @@ export class BinaryBook {
     this.prints[side].delete(p);
   }
   /** Immutable historical quotes plus a local consumption overlay shared by all orders in the path. */
-  liquidity(order: ImmediateOrder, fraction: number): Liquidity[] | null {
+  liquidity(order: Pick<ImmediateOrder,'leg'|'side'|'price'>, fraction: number): Liquidity[] | null {
     const side = flip(yesOrder(order.leg, order.side, order.price).side);
     const prices = new Set([...this.native[0].levels[side].keys(),
       ...Array.from(this.native[1].levels[flip(side)].keys(), p => 10_000 - p)]);
