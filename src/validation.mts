@@ -28,7 +28,7 @@ export function checkMarket(value: unknown): asserts value is MakerMarket {
     (value.takerFeeExponent === undefined || value.takerFeeExponent === 1 || value.takerFeeExponent === 2) &&
     (value.minBuyUsd === undefined || (number(value.minBuyUsd) && quantity(value.minBuyUsd))), 'market fee or minimum');
   requireValue((value.quoteFromMs === undefined || (number(value.quoteFromMs) && value.quoteFromMs < value.endMs)) &&
-    (value.slug === undefined || name(value.slug)), 'market metadata');
+    (value.depthLeg === undefined || leg(value.depthLeg)) && (value.slug === undefined || name(value.slug)), 'market metadata');
 }
 export function checkInput(value: unknown, spec: MakerMarket): asserts value is MakerInput {
   requireValue(object(value) && value.market === spec.id && number(value.at), 'input market or receive time');
@@ -36,6 +36,8 @@ export function checkInput(value: unknown, spec: MakerMarket): asserts value is 
     case 'feed': {
       const e = value.event;
       requireValue(object(e) && name(e.assetId) && spec.tokens.includes(e.assetId) && number(e.timestamp), 'feed token or exchange time');
+      requireValue(spec.depthLeg === undefined || e.type === 'last_trade_price' || e.assetId === spec.tokens[spec.depthLeg],
+        'depth source for single-token recording');
       requireValue(e.sequence === undefined || (number(e.sequence) ? Number.isSafeInteger(e.sequence) && e.sequence >= 0
         : typeof e.sequence === 'string' && /^\d+$/.test(e.sequence)), 'feed sequence');
       if (e.type === 'book') requireValue([e.bids,e.asks].every(xs=>Array.isArray(xs) && xs.every(bookLevel) &&

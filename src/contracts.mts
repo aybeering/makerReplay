@@ -4,6 +4,8 @@ import type { Leg, ReplayWallet } from './wallet.mts';
 export interface MakerMarket {
   id: string; tokens: [string, string]; openMs: number; endMs: number; minSize: number; tickSize: number;
   slug?: string;
+  /** Set only for a recording that intentionally stores depth for one native token. */
+  depthLeg?: Leg;
   quoteFromMs?: number;
   /** Decimal fraction, e.g. 0.02 for 2%. Required for taker orders, including zero. */
   takerFeeRate?: number;

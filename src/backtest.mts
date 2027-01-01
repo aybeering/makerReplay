@@ -16,6 +16,7 @@ export interface BacktestOptions {
   /** A fresh strategy, including its private state, for each complete portfolio path. */
   strategyFactory?: () => MakerStrategy;
   strategyId?: string;
+  readerId?: string;
   useRecordedReceipts?: boolean;
   operations?: Mode;
   redemption?: Mode;
@@ -27,7 +28,7 @@ const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(va
 
 /** Evaluate independent executions of one tape. Never splice the best market from each path. */
 export function runBacktest(value: unknown, options: BacktestOptions = {}) {
-  checkKeys(options,['scenarios','strategyFactory','strategyId','useRecordedReceipts','operations','redemption','tickPolicy','until'],'backtest option');
+  checkKeys(options,['scenarios','strategyFactory','strategyId','readerId','useRecordedReceipts','operations','redemption','tickPolicy','until'],'backtest option');
   const tape = parseTape(value);
   const { markets, cashUsd } = tape;
   const scenarios = options.scenarios === undefined ? defaultScenarios() : options.scenarios;
@@ -53,9 +54,10 @@ export function runBacktest(value: unknown, options: BacktestOptions = {}) {
   const strategyId = options.strategyId ?? (options.strategyFactory ? digest(String(options.strategyFactory)) : 'tape');
   const metadata = {
     engineVersion, tapeSha256, strategyId, inputCount:tape.inputs.length, openingCashUsd:cashUsd,
+    ...(options.readerId && { readerId:options.readerId }),
     operations, redemption, tickPolicy, inferredTickChanges:extra.length, until:options.until ?? null,
     scenariosSource:options.scenarios ? 'custom' : 'illustrative',
-    runSha256:digest([engineVersion,tapeSha256,strategyId,operations,redemption,tickPolicy,cutoff,scenarios]),
+    runSha256:digest([engineVersion,tapeSha256,strategyId,operations,redemption,tickPolicy,cutoff,scenarios,options.readerId]),
   };
   const sharedFeed = feedDelays(inputs,cutoff);
   const strategies = new Set<MakerStrategy>();

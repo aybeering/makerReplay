@@ -7,8 +7,11 @@ export function micro(v: number) {
   return n;
 }
 export const units = (n: number) => n / 1e6;
-export const quantized = (value: number, scale: number) =>
-  Number.isSafeInteger(Math.round(value * scale)) && Math.abs(value * scale - Math.round(value * scale)) < 1e-6;
+export function quantized(value: number, scale: number) {
+  const scaled = value * scale, rounded = Math.round(scaled);
+  // At large depths, multiplying a valid decimal by 1e6 can itself round by several ULPs.
+  return Number.isSafeInteger(rounded) && (rounded / scale === value || Math.abs(scaled - rounded) < 1e-6);
+}
 export const ticks = (price: number) => Math.round(price * 10_000);
 /** Only split cost allocation may use a basis with more than four decimals. */
 export const notional = (price: number, sharesMicro: number) => quantized(price, 10_000)

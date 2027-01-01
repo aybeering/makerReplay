@@ -85,7 +85,7 @@ console.log(report.range);
 console.log(writeBacktestReport(report));
 ```
 
-可以传入包含指令的录盘，或者在不含指令的行情上使用 `{ strategyFactory: createStrategy }`。只加载自己信任的本地策略代码。个人录盘、策略和回测结果应保存在公开仓库外，或放在已忽略的 `local/` 与 `reports/` 中。
+可以传入包含指令的录盘，或者在不含指令的行情上使用 `{ strategyFactory: createStrategy }`。已有独立录盘格式时，用 `--reader local/read.mjs` 指定自己的读取函数，直接把原始文件作为输入。只保存一个结果的完整盘口时，在市场信息里明确指定 `depthLeg` 为 0 或 1。只加载自己信任的本地策略和读取代码。个人录盘、策略和回测结果应保存在公开仓库外，或放在已忽略的 `local/` 与 `reports/` 中。
 
 ## 旧版入口与验证
 

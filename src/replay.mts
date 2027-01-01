@@ -22,8 +22,8 @@ type Order = { post: Post; delays: ReturnType<MakerLatency['order']>; ackAt: num
   reserved: number; cancelSent: boolean; closed: boolean };
 type Op = { action: Extract<MakerAction, {kind: 'split' | 'merge'}>; market: string; reservedFee: number };
 const validQty = (v: number) => Number.isFinite(v) && v > 0 && quantized(v, 1e6);
-function knownRules({id,tokens,openMs,endMs,tickSize,minSize,quoteFromMs,slug,takerFeeRate,takerFeeExponent,minBuyUsd}: MakerMarket) {
-  return Object.freeze({id,openMs,endMs,tickSize,minSize,quoteFromMs,slug,takerFeeRate,takerFeeExponent,minBuyUsd,
+function knownRules({id,tokens,openMs,endMs,tickSize,minSize,quoteFromMs,slug,depthLeg,takerFeeRate,takerFeeExponent,minBuyUsd}: MakerMarket) {
+  return Object.freeze({id,openMs,endMs,tickSize,minSize,quoteFromMs,slug,depthLeg,takerFeeRate,takerFeeExponent,minBuyUsd,
     tokens:Object.freeze([...tokens] as [string,string])});
 }
 function requestTimes(sent: number, sampled: RequestDelay, source: string, observed?: MakerRequestEvidence) {
@@ -72,13 +72,13 @@ export function replayMaker(options: ReplayOptions) {
   const wallet = new ReplayWallet(options.cashUsd);
   const latency = options.latency ?? fixedLatency();
   const markets = new Map(options.markets.map(spec => [spec.id, {
-    spec: { ...spec }, book: new BinaryBook(spec.tokens, options.mirroredDepth, profile),
-    local: options.strategy ? new BinaryBook(spec.tokens, true) : undefined,
+    spec: { ...spec }, book: new BinaryBook(spec.tokens, options.mirroredDepth, profile, spec.depthLeg),
+    local: options.strategy ? new BinaryBook(spec.tokens, true, initialProfile, spec.depthLeg) : undefined,
     localTimes: new Map<string, number>(), ruleAt: -Infinity, redeemable: false,
     pos: new Position(), issues: new Set<string>(),
     known: knownRules(spec), requestedQuote:false, requestedOperation:false,
     orders: new Map<string, Order>(), hadFullBook: false, unmined: 0,
-    activity: latency.activityOptions ? new MakerActivity(spec.tokens, latency.activityOptions) : undefined,
+    activity: latency.activityOptions ? new MakerActivity(spec.tokens, latency.activityOptions, spec.depthLeg) : undefined,
     payouts: new Map<string, Extract<MakerInput, {kind: 'payout'}>>(),
     crossCheckedAt: -Infinity, crossedOrders: new Set<string>(),
   }]));

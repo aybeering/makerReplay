@@ -91,3 +91,18 @@ test('the strict age policy on the sparse demonstration withholds both paths',()
     assert.equal(path.markets.filter(m=>m.issues.includes('staleBook')).length,12);
   }
 });
+
+test('a trusted external reader loads a recording directly, validates it and pins the module',t=>{
+  const d=dir(t);
+  const code='import {readFileSync} from "node:fs"; export default async file => JSON.parse(readFileSync(file,"utf8").slice(4));';
+  writeFileSync(join(d,'reader.mjs'),code);
+  writeFileSync(join(d,'raw.txt'),'DATA'+JSON.stringify(demoTape()));
+  const p=run(d,'raw.txt','--reader','reader.mjs','--out','custom');
+  assert.equal(p.status,0,p.stderr);
+  const summary=JSON.parse(read(join(d,'custom'),'summary.json'));
+  assert.equal(summary.metadata.readerId,createHash('sha256').update(code).digest('hex'));
+  assert.equal(summary.range.worst.netUsd,-5.00136);
+  assert.equal(run(d,'raw.txt','--reader','reader.mjs','--journal').status,1);
+  writeFileSync(join(d,'raw.txt'),'DATA{}');
+  assert.equal(run(d,'raw.txt','--reader','reader.mjs').status,1);
+});

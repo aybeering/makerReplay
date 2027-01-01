@@ -119,3 +119,12 @@ test('a single execution ID with conflicting size is a data problem',()=>{
   const r=runBacktest(data([...book(),print(10,.35,2),print(10,.35,3),outcome()]),one);
   assert.deepEqual(r.paths[0].markets[0].issues,['conflictingPrintIdentity']);
 });
+
+test('large decimal levels keep valid microshare precision without relaxing the grid',()=>{
+  const level=(size:number|string)=>data([feed({type:'price_change',timestamp:15,assetId:'a',
+    changes:[{side:'BUY',price:'.99',size,bestBid:'.999',bestAsk:'1'}]})]);
+  assert.doesNotThrow(()=>parseTape(level(16409.37)));
+  assert.doesNotThrow(()=>parseTape(level('16526.810001')));
+  assert.throws(()=>parseTape(level('16526.8100005')),/price changes/);
+  assert.throws(()=>parseTape(level(1e15)),/price changes/);
+});

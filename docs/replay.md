@@ -8,6 +8,8 @@ This guide covers the shared tape and the low-level replay defaults. For measure
 
 The JSON tape contains `version` set to `1`, nonnegative opening `cashUsd`, a `markets` array and an `inputs` array. A market provides a unique `id`, the ordered pair of outcome asset IDs in `tokens`, `openMs`, `endMs`, `tickSize` and `minSize`. An optional `quoteFromMs` allows orders ahead of the open. Prices are dollars per share. The book uses 0.0001-dollar price keys. Wallet quantities and cash are rounded to millionths. Token indices 0 and 1 refer to the first and second outcomes supplied by the caller.
 
+By default both native snapshots must arrive before trading. For a capture deliberately subscribed to one token, set `depthLeg` on that market to 0 or 1. The selected token supplies all depth and top quotes. A trade on either token still enters the common queue. An unexpected second depth source is invalid. The report labels single-stream markets. Do not enable this setting to recover a broken dual subscription.
+
 Each input has a `market` ID and local receive time `at` in milliseconds. Relative time is convenient for fixtures. Real recordings use Unix milliseconds on both clocks.
 
 | Input kind | What it supplies |

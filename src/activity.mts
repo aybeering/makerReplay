@@ -23,8 +23,10 @@ export class MakerActivity {
   readonly tokens: readonly string[];
   readonly options: Readonly<ActivityOptions>;
   readonly historyMs: number;
-  constructor(tokens: readonly string[], options: ActivityOptions) {
+  private readonly depthLeg?: 0 | 1;
+  constructor(tokens: readonly string[], options: ActivityOptions, depthLeg?: 0 | 1) {
     checkActivityOptions(options);
+    this.depthLeg = depthLeg;
     this.tokens = tokens; this.options = Object.freeze({ ...options });
     this.historyMs = (options.referenceBlocks + 1) * options.blockMs;
   }
@@ -52,7 +54,8 @@ export class MakerActivity {
       }
       if (event.type === 'book') {
         this.ready[leg] = true;
-        if (this.ready.every(Boolean) && this.readyAt === Infinity) this.readyAt = at;
+        const ready = this.depthLeg === undefined ? this.ready.every(Boolean) : this.ready[this.depthLeg];
+        if (ready && this.readyAt === Infinity) this.readyAt = at;
       }
       if (event.type === 'best_bid_ask' || this.readyAt === Infinity) return;
       book = 1;

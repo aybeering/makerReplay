@@ -147,3 +147,32 @@ test('an unknown acknowledgement is neither an empty fill nor a zero latency obs
   assert.equal(r.wallet.reservedUsd,.8);
   assert.equal(r.netUsd,null);
 });
+
+test('one subscribed book can price both tokens only with an explicit depth source',()=>{
+  const only=[book()[0],cmd(1,o.taker('buyOther',1,'BUY',.65,6)),outcome(1)];
+  const missing=runBacktest(tape(only),exact).paths[0];
+  assert.equal(missing.netUsd,null);
+  assert.ok(missing.markets[0].issues.includes('missingBook'));
+  const single=runBacktest({...tape(only),markets:[{...market,depthLeg:0}]},exact).paths[0];
+  assert.equal(single.execution.takerShares,5);
+  assert.equal(single.netUsd,1.72725);
+  assert.equal(single.latencyMs.bookAge.max,1);
+  const other=runBacktest({...tape([book()[1],signal(5),outcome()]),markets:[{...market,depthLeg:1}]},
+    {...exact,strategyFactory:()=> (e,_w,m,snapshot)=>{
+      if(e.kind==='signal'){
+        assert.equal(m.depthLeg,1);
+        assert.equal(snapshot()?.bestAsk,.5);
+        return [{afterMs:0,action:o.taker('buy',0,'BUY',.5,2)}];
+      }
+    }}).paths[0];
+  assert.equal(other.netUsd,.99);
+  assert.throws(()=>parseTape({...tape(book()),markets:[{...market,depthLeg:1}]}),/depth source/);
+  assert.throws(()=>parseTape({...tape([]),markets:[{...market,depthLeg:9}]}),/market metadata/);
+});
+test('a single depth stream admits prints from the other token without manufacturing a second queue',()=>{
+  const trade=feed({type:'last_trade_price',timestamp:5,assetId:'b',side:'BUY',price:.65,size:7,executionId:'one'});
+  const source={...tape([book()[0],cmd(3,o.maker('q',0,'BUY',.35,4)),trade,outcome()]),markets:[{...market,depthLeg:0}]};
+  const r=runBacktest(source,{scenarios:[{name:'overlap'},{name:'sum',makerDepth:'sum'}]});
+  assert.deepEqual(r.paths.map(p=>p.execution.makerShares),[2,2]);
+  assert.equal(r.range?.widthUsd,0);
+});

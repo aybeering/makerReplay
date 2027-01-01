@@ -77,7 +77,7 @@ console.log(report.range);
 console.log(writeBacktestReport(report));
 ```
 
-Supply a tape with recorded commands or a command-free tape plus `{ strategyFactory: createStrategy }`. A local strategy module runs with your process privileges. Use only modules you trust.
+Supply a tape with recorded commands or a command-free tape plus `{ strategyFactory: createStrategy }`. Use `--reader local/read.mjs` to load existing archives through a custom reader. Declare `depthLeg` as 0 or 1 only when a recording deliberately contains one native depth stream. Local strategy and reader modules run with your process privileges. Use only modules you trust.
 
 Every CLI run writes a new folder with an offline HTML viewer, JSON summary, full event log, CSVs for orders, fills, market outcomes, equity, percentiles and tail events, and file checksums. [Output definitions and exit codes](docs/backtesting.md#outputs) explain what is counted. Keep reports private when using your own data.
 

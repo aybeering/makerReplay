@@ -46,16 +46,18 @@ export class BinaryBook {
   readonly tokens: [string, string];
   readonly queue: MakerQueue;
   readonly overlap: boolean;
-  constructor(tokens: [string, string], overlap = false, profile: QueueProfile = initialProfile) {
-    this.tokens = tokens; this.queue = new MakerQueue(tokens, profile); this.overlap = overlap;
+  private readonly depthLeg?: 0 | 1;
+  constructor(tokens: [string, string], overlap = false, profile: QueueProfile = initialProfile, depthLeg?: 0 | 1) {
+    this.tokens = tokens; this.queue = new MakerQueue(tokens, profile); this.overlap = overlap; this.depthLeg = depthLeg;
   }
-  get ready() { return this.native.every(b => b.seen); }
+  get ready() { return this.depthLeg === undefined ? this.native.every(b => b.seen) : this.native[this.depthLeg].seen; }
   get crossed() {
     const bid = this.best('BUY'), ask = this.best('SELL');
     return bid !== null && ask !== null && bid >= ask;
   }
   age(at: number) {
-    return this.ready ? at - Math.min(...this.native.map(b => b.depthAt!)) : null;
+    if (!this.ready) return null;
+    return at - (this.depthLeg === undefined ? Math.min(...this.native.map(b => b.depthAt!)) : this.native[this.depthLeg].depthAt!);
   }
   disconnect() {
     this.native = [new NativeBook(), new NativeBook()];
@@ -145,6 +147,8 @@ export class BinaryBook {
   publicEvent(e: MarketEvent, onIssue: (issue: string) => void) {
     const leg = this.tokens.indexOf(e.assetId);
     if (leg < 0) return;
+    if (this.depthLeg !== undefined && leg !== this.depthLeg && e.type !== 'last_trade_price')
+      throw Error('Unexpected depth source for single-token recording');
     const b = this.native[leg], stamp = { assetId: this.tokens[0], timestamp: e.timestamp };
     if (e.type === 'last_trade_price') {
       if (!this.ready) return;

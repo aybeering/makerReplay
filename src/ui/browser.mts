@@ -87,6 +87,8 @@ export function mount(report: BacktestReport, draw: typeof drawCurve) {
         text('Resolve all flagged paths before comparing returns.','先核对所有被标记的异常路径。')));
     intro.append(el('p',text('After costs, before rebates. Tested scenarios only.','已扣费，不计返佣。区间仅覆盖所测情景。')));
     if(meta.scenariosSource==='illustrative') intro.append(el('p',text('Illustrative delays and queues.','延迟与排队采用示例假设。')));
+    const singles = report.markets.filter(m=>m.depthLeg !== undefined).length;
+    if (singles) intro.append(el('p',text('Markets with a single depth stream','仅有单侧深度的市场')+' · '+singles));
     const comparison=table([text('Path','情景'),text('Net','净损益'),text('Traded','成交场次'),text('Max DD','最大回撤')],
       paths.map((p,i)=>[pathBtn(i),usd(p.netUsd),p.affectedMarkets?el('span',p.affectedMarkets+' '+text('flagged','场异常'),'bad'):
         p.tradedMarkets+' / '+p.markets.length,money(p.risk.settled?.maxDrawdownUsd ?? null)]),selected);
