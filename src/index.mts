@@ -16,3 +16,7 @@ export type { AlignedDispatch, DispatchMeasurement } from './calibration.mts';
 export { parseTape } from './tape.mts';
 export type { ReplayTape } from './tape.mts';
 export { decodePublicFrame } from './publicFeed.mts';
+export { engineVersion, runBacktest } from './backtest.mts';
+export type { BacktestOptions, BacktestReport, ScenarioReport } from './backtest.mts';
+export { defaultScenarios } from './scenarios.mts';
+export type { Scenario } from './scenarios.mts';

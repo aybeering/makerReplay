@@ -84,7 +84,7 @@ export function replayMaker(options: ReplayOptions) {
   const { stage, later, run } = timeline();
   const until = options.until ?? (options.drain ? Infinity : options.inputs.reduce((last, e) => Math.max(last, e.at), -Infinity));
   const recorded = (market: Market, at: number, kind: string, fields: Record<string, unknown> = {}) => {
-    const row: Audit = { kind, market: market.spec.id, at, ...fields }; audit.push(row); return row;
+    const row: Audit = { kind, market: market.spec.id, at, availableUsd: units(wallet.cash - wallet.reservedCash), ...fields }; audit.push(row); return row;
   };
   function observe(market: Market, observation: MakerObservation) {
     if (!options.strategy) return;
@@ -102,7 +102,8 @@ export function replayMaker(options: ReplayOptions) {
   }
   function notice(market: Market, at: number, report: Report) {
     const row = { market: market.spec.id, at, ...report };
-    audit.push(row); observe(market, row);
+    audit.push({ ...row, availableUsd: units(wallet.cash - wallet.reservedCash) });
+    observe(market, row);
   }
   function applyPayouts(market: Market, at: number) {
     const winner = market.pos.winner;
