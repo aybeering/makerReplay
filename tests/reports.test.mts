@@ -81,3 +81,13 @@ test('the documented example accepts raw market frames and reports both roles on
   assert.deepEqual(r.paths.map((s:typeof r.paths[0])=>[s.execution.takerShares,s.execution.makerShares,s.netUsd]),
     [[2,3,-2.60998],[1,3,-2.08499]]);
 });
+
+test('the strict age policy on the sparse demonstration withholds both paths',()=>{
+  const config=JSON.parse(readFileSync(file('../examples/scenarios.json'),'utf8'));
+  const report=runBacktest(demoTape(),config);
+  assert.equal(report.range,null);
+  for(const path of report.paths) {
+    assert.equal(path.affectedMarkets,12);
+    assert.equal(path.markets.filter(m=>m.issues.includes('staleBook')).length,12);
+  }
+});

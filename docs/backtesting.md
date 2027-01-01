@@ -6,10 +6,12 @@
 
 ```sh
 node bin/backtest.mts demo --out reports/demo --save-demo local-demo.json
-node bin/backtest.mts local-demo.json --config examples/scenarios.json
-node bin/backtest.mts examples/publicFrames.json --strategy examples/oneOrder.mts
+node bin/backtest.mts local-demo.json
+node bin/backtest.mts examples/publicFrames.json --strategy examples/oneOrder.mts --config examples/scenarios.json
 node bin/backtest.mts local/capture.ndjson --journal --strategy examples/oneOrder.mts
 ```
+
+The two-profile example sets a two-second depth age limit for the small public-frame fixture. Applying that stricter limit to the 24-market demo deliberately flags stale depth in 12 markets per path and returns code 2. This is a useful negative control.
 
 The last command uses your own [journal](recording.md). Keep `takerFeeRate` in the market specification when using a strategy that can take. An input with recorded commands runs without a factory. When using a factory on a tape with cash or chain receipts, pass `--use-receipts` only if the receipts refer to those exact decisions. A receipt ID must be unique across markets. Repeated identical evidence is idempotent.
 
