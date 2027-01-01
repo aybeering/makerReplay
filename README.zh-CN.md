@@ -1,78 +1,107 @@
 # makerReplay
 
-[English](README.md) · [回放格式与模型假设](docs/replay.md) · [MIT 许可证](LICENSE)
+[English](README.md) · [撮合与核算规则](docs/backtesting.md) · [录盘格式](docs/replay.md) · [MIT 许可](LICENSE)
 
-盘口在你的挂单价成交了，到底有几份轮到你？
+**用同一份行情、同一套策略和相同的初始资金，比较不同执行条件下的组合盈亏。** 回测按整条资金路径选出最高和最低结果，保留没有成交、缺少证据和可能亏损的场次。
 
-**makerReplay** 用二元预测市场的两边盘口回放限价挂单。每张单都能查到到达时估计有多少份排在前面、哪笔公开成交分给了它，以及成交后的现金或份额何时可用。你可以提供自己的挂撤单记录，也可以接入自己的决策函数。仓库内的委托和行情全部是合成示例。
+策略在本地收到消息后才作决策，订单到达交易所时才参与撮合。挂单、吃单、拆仓、合仓和结算共用一个账户。引擎无需运行时依赖、交易账号或密钥，不会发送真实订单。
 
-## 直接跑 11 份成交
+## 一条命令体验回测
 
-在仓库根目录运行以下命令。需要 **Node.js 24 或更高版本**。示例和测试都能离线运行，无须安装依赖、注册账户或配置密钥。
+准备 Node.js 24 或更高版本。克隆后可以直接运行示例，无需安装依赖。
+
+```sh
+git clone https://github.com/aybeering/makerReplay.git
+cd makerReplay
+npm run backtest
+```
+
+用浏览器打开终端打印的 `reports/<编号>/report.html`。右上角可以切换语言。示例的 24 场盘口、订单、延迟和结果全部为合成数据。
+
+![离线报告展示情景比较、累计结算损益和回撤](docs/report-zh.png)
+
+| 演示情景 | 扣费后净损益，美元 | 最大结算回撤，美元 | 成交笔数 | 下单回执 p99 |
+| --- | ---: | ---: | ---: | ---: |
+| Fast | −5.00136 | 20.00068 | 44 | 0 毫秒 |
+| Reference | −4.08136 | 19.04068 | 40 | 200 毫秒 |
+| Stress | −4.359732 | 17.1109 | 40 | 800 毫秒 |
+
+这组订单在最快情景下亏得最多。**区间只覆盖本次测试的执行假设**，没有实盘覆盖概率。盘口断档、回执冲突、结算结果缺失等问题会阻止总区间出具，同时保留逐笔记录。
+
+挂单排队期间，公开成交价有时会穿过你的报价。默认模式保留疑点，暂停给出总区间。在原命令后加 `--crossing-sensitivity`，可单独比较“仅按同价成交量排队”和“把穿价成交量优先分给更优报价”两种假设。报告按情景列出净损益差额。只有盘口变动、没有成交记录时，两条路径都不会凭空成交。详见[穿价处理](docs/backtesting.md#crossing-sensitivity)。
+
+## 接入自己的策略
+
+先运行一个能手算核对的例子。输入文件直接包含带本地接收时间的公开 WebSocket 消息。
+
+```sh
+npm run backtest -- examples/publicFrames.json --strategy examples/oneOrder.mts --config examples/scenarios.json
+```
+
+[示例策略](examples/oneOrder.mts)看到完整盘口后，提交一笔限价 0.52 美元、数量 5 份的买单。[完整深度情景](examples/scenarios.json)先吃到 2 份，剩余 3 份排队后成交。可用深度减半时，吃到 1 份、挂成 3 份，最后 1 份到期。手续费只计入主动成交的部分。可在[输入文件](examples/publicFrames.json)中逐条核对行情。
+
+```ts
+import { orders } from './src/index.mts';
+import type { MakerStrategy } from './src/index.mts';
+
+export default function createStrategy(): MakerStrategy {
+  const sent = new Set<string>();
+  return (event, wallet, market, book) => {
+    if (event.kind !== 'feed' || sent.has(market.id)) return;
+    const ask = book()?.bestAsk;
+    if (!ask || wallet().availableUsd < market.minSize) return;
+    sent.add(market.id);
+    return [{ afterMs: 0, action: orders.limit(market.id + '/one', 0, 'BUY', ask, market.minSize) }];
+  };
+}
+```
+
+每个情景重新创建一次策略。`book()` 返回策略当时已经收到的、以第 0 个结果计价的合并盘口。`wallet()` 区分持有份数、可卖份数、冻结资金和可用现金。下单时，`leg` 是 `market.tokens` 中的 0 或 1，价格按指定结果填写。
+
+| 调用 | 含义 |
+| --- | --- |
+| `orders.maker(id, leg, side, price, size)` | 只挂单。到场时会立即成交的报价被拒绝。 |
+| `orders.limit(id, leg, side, price, size)` | 先按限价逐档吃单，余量排队。 |
+| `orders.taker(id, leg, side, price, size, 'FAK')` | 按份数执行。FAK 接受部分成交，FOK 要求全部成交。 |
+| `orders.buyUsd(id, leg, maxPrice, dollars)` | 按美元本金买入，手续费另行预留。 |
+| `orders.cancel(id)` | 发送撤单请求，撤单生效之前仍可能成交。 |
+| `orders.split(id, size)` 和 `orders.merge(id, size)` | 冻结现金或成对份额，操作完成后才可复用。 |
+
+`maker` 和 `limit` 的最后一个可选参数是 GTD 签名过期时间，单位为毫秒。可能吃单的市场必须填写 `takerFeeRate`，免手续费也要明确填 0。每笔订单按到达时有效的价格步长审核。历史数据没有变更事件时，可显式选择 `tickPolicy: 'infer-extremes'`，在 0.01 和 0.001 两种步长之间推断。公开成交价严格高于 0.96 或低于 0.04 时采用 0.001，其余采用 0.01。明确的变更事件优先。报告会列出推断的次数。
+
+## 结果怎么看
+
+- **先看区间和成交覆盖。** 同一情景按自己的资金和到账时间跑完整个日历。没有成交的情景会单独标明。
+- **切换两条曲线。** 结算曲线按各场结果最终计入的时间累计。最坏结算曲线在每次持仓变化时，假设所有未决市场分别按对当前持仓最不利的结果兑付。
+- **查看收益归因。** 卖出、合仓、持有配对和单边余仓分别核算。主结果扣除费用，不含返佣。选择不同的拆仓成本分配会改变分项，组合净额不变。
+- **查异常事件。** 延迟表显示样本量以及 p50、p90、p95、p99 和最大值。点击尾部事件或市场编号即可核对订单和资金变化。没有样本时显示横线。
+- **保留复核材料。** 每次运行都新建目录，包含离线网页、`summary.json`、逐笔 `audit.ndjson`、订单、成交、逐场损益、净值、延迟和尾部事件六张 CSV 表，以及文件校验清单。
+
+## 在研究代码中调用
+
+```ts
+import { demoTape, runBacktest, writeBacktestReport } from './src/index.mts';
+
+const report = runBacktest(demoTape(), { strategyId: 'synthetic-demo' });
+console.log(report.range);
+console.log(writeBacktestReport(report));
+```
+
+可以传入包含指令的录盘，或者在不含指令的行情上使用 `{ strategyFactory: createStrategy }`。已有独立录盘格式时，用 `--reader local/read.mjs` 指定自己的读取函数，直接把原始文件作为输入。只保存一个结果的完整盘口时，在市场信息里明确指定 `depthLeg` 为 0 或 1。只加载自己信任的本地策略和读取代码。个人录盘、策略和回测结果应保存在公开仓库外，或放在已忽略的 `local/` 与 `reports/` 中。
+
+## 旧版入口与验证
 
 ```sh
 node examples/elevenShares.mts
-```
-
-```text
-2 trade reports | 1 unique trade | 11 shares
-Depth uses the sum of the two displays.
-4 shares ahead of the first order
-sellUp  SELL up at 0.60  filled 5 of 5
-buyDown  BUY down at 0.40  filled 2 of 5
-4 + 5 + 2 = 11 shares accounted for
-```
-
-两边盘口各显示前方有 2 份。先挂 5 份 0.60 美元的 Up 卖单，再挂 5 份 0.40 美元的 Down 买单。这两个报价在模型中排同一条队。同一笔 11 份成交在两个盘口各播报一次，引擎只分配一次。默认把两边显示的挂量相加，扣掉前方 4 份，两张单依次成交 **5 份和 2 份**，第二单还有 3 份未成交。
-
-如果两边显示的是同一批挂单，可以改用重叠深度假设。这次只有 2 份排在前面，两张单成交 5 份和 4 份，合计仍是 **2 + 5 + 4 = 11**。两个命令读取同一份[可编辑的行情和委托](examples/elevenShares.json)，屏幕上的数字来自实际回放结果。
-
-```sh
 node examples/elevenShares.mts --mirrored-depth
-```
-
-## 回放自己的挂单
-
-从示例 JSON 开始，替换市场规则、行情和挂撤单指令。时间单位为毫秒，每条行情分别记录交易所发生时间和本地收到时间。下面的命令打印成交明细，并把逐笔记录写入一个新文件。
-
-```sh
 node bin/replay.mts examples/elevenShares.json --audit audit.json
-```
-
-也可以在代码里导入引擎。
-
-```ts
-import { readFileSync } from 'node:fs';
-import { parseTape, replayMaker } from './src/index.mts';
-
-const tape = parseTape(JSON.parse(readFileSync('examples/elevenShares.json', 'utf8')));
-const result = replayMaker(tape);
-console.table(result.audit.filter(event => event.kind === 'match'));
-```
-
-如果行情文件里没有预先记录的委托，可以向 `replayMaker` 传入同步的 `strategy` 回调，或者使用 `--policy` 加载自己信任的本地模块。回调只会收到该时刻已经可见的行情和回报。
-
-## 回放如何处理成交和资金
-
-- 两边等价的报价共用一个队列。同价、同方向的逐笔成交先消耗前方挂量，再按先后分给自己的单。盘口挂量减少本身不会产生成交。
-- 挂单生效时入队，撤单在途期间依然可能成交。成交、收到成交回报、份额到账分别计时。
-- 多个市场共享一个模拟钱包。买单预占现金，卖单预占份额。拆分、合并和兑付都可以按回执入账。
-- 公开深度只能估计排队位置。行情断档或成交归属不清时，逐笔记录仍然保留，相应场次不计算净收益。
-
-默认回放的额外延迟为零。你可以提供每笔委托的实测时标或自己的延迟样本。仓库不包含交易信号、调优参数、交易凭据或实盘下单接口。详细字段和计时规则见[格式说明](docs/replay.md)。
-
-## 测试与构建
-
-```sh
-node --test "tests/*.test.mts"
-```
-
-测试覆盖成交去重、互补盘口、部分成交、撤单竞态、跨市场资金占用、延迟到账、日志恢复和可重复的延迟抽样。需要分发 JavaScript 和 TypeScript 类型声明时，再执行以下命令。
-
-```sh
+npm test
 npm ci
-npm run build
+npm run check
+npm run check:package
 npm pack
 ```
 
-需要自己录行情时，可使用[公开行情录制器](docs/recording.md)订阅 Polymarket 的公开市场频道。只有录制需要联网。
+11 份成交的例子仍可复算。两边队列相加时为 **4 + 5 + 2**，镜像深度重叠时为 **2 + 5 + 4**。`replayMaker` 和 `maker-replay` 保留录盘回放入口。[公开行情录制器](docs/recording.md)需要网络，离线回测无需连接交易所。
+
+在另一个项目中执行 `npm install /path/to/binary-maker-replay-0.2.0.tgz` 后即可从 `binary-maker-replay` 导入接口。更多细节见[执行模型](docs/backtesting.md)、[类型定义](src/contracts.mts)和[贡献指南](CONTRIBUTING.md)。

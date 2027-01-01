@@ -1,80 +1,106 @@
 # makerReplay
 
-[简体中文](README.zh-CN.md) · [Replay format and assumptions](docs/replay.md) · [MIT license](LICENSE)
+[简体中文](README.zh-CN.md) · [Execution model](docs/backtesting.md) · [Tape format](docs/replay.md) · [MIT](LICENSE)
 
-A trade went through at your limit price. How many shares reached your order?
+**Backtest a binary prediction market from public order books and trades.** Run one strategy under several execution assumptions and inspect the best and worst **whole-portfolio** outcomes, including the orders that never filled.
 
-**makerReplay** replays passive limit orders against the two books of a binary prediction market. It shows the estimated queue ahead at arrival, the public trade behind each simulated fill, and when the resulting cash or shares become available. Supply recorded order instructions or a callback of your own. All bundled market data and orders are synthetic.
+One clock schedules exchange events. A second clock controls what the strategy can see. Maker, taker, split, merge and settlement all use the same simulated cash balance. The library has no runtime dependencies, account keys or order-submission route.
 
-## Run the 11-share example
+## Run the offline demo
 
-From the repository root, run this with **Node.js 24 or newer**. The example and tests work offline without installing packages or creating an account.
+Use Node.js 24 or newer. From a clean checkout, the demo and tests work without installing dependencies.
+
+```sh
+git clone https://github.com/aybeering/makerReplay.git
+cd makerReplay
+npm run backtest
+```
+
+Open the printed `reports/<run-id>/report.html` locally. The viewer includes English and Simplified Chinese. All 24 demo markets, outcomes, orders and latency assumptions are synthetic.
+
+![Offline report with three execution paths, settled P&L and drawdown](docs/report.png)
+
+| Demo path | Net P&L, USD | Maximum settled drawdown, USD | Fills | Order ACK p99 |
+| --- | ---: | ---: | ---: | ---: |
+| Fast | −5.00136 | 20.00068 | 44 | 0 ms |
+| Reference | −4.08136 | 19.04068 | 40 | 200 ms |
+| Stress | −4.359732 | 17.1109 | 40 | 800 ms |
+
+Here, faster execution loses more. The range covers the selected assumptions. It gives no probability or guarantee about live returns. A data gap, conflicting receipt or unresolved market withholds the headline range and leaves the diagnostics available.
+
+When the market trades past a resting order without a print at its level, the default run flags the uncertainty. Add `--crossing-sensitivity` to compare two assumptions on each path and see the dollar difference separately. Neither assigns fills from quote movement alone. See [crossing sensitivity](docs/backtesting.md#crossing-sensitivity).
+
+## Write one strategy
+
+The [sample factory](examples/oneOrder.mts) submits one order on the first complete book. Each path starts with fresh state. The [input](examples/publicFrames.json) uses public WebSocket frames with local receive times. The [two execution profiles](examples/scenarios.json) are editable JSON.
+
+```sh
+npm run backtest -- examples/publicFrames.json --strategy examples/oneOrder.mts --config examples/scenarios.json
+```
+
+The five-share limit first takes two shares at $0.52. The remaining three join the queue and fill on a later trade. With half the depth available, one share takes, three make and one expires. Only the taker portion incurs a trading fee.
+
+```ts
+import { orders } from './src/index.mts';
+import type { MakerStrategy } from './src/index.mts';
+
+export default function createStrategy(): MakerStrategy {
+  const sent = new Set<string>();
+  return (event, wallet, market, book) => {
+    if (event.kind !== 'feed' || sent.has(market.id)) return;
+    const ask = book()?.bestAsk;
+    if (!ask || wallet().availableUsd < market.minSize) return;
+    sent.add(market.id);
+    return [{ afterMs: 0, action: orders.limit(market.id + '/one', 0, 'BUY', ask, market.minSize) }];
+  };
+}
+```
+
+Choose actions from the same [typed interface](src/contracts.mts). The leg is the index in `market.tokens`. Prices always refer to that leg.
+
+| Action | Behavior |
+| --- | --- |
+| `orders.maker(id, leg, side, price, size)` | Post-only limit. A marketable quote is rejected on arrival. |
+| `orders.limit(id, leg, side, price, size)` | Cross available depth up to the limit, then rest the remainder. |
+| `orders.taker(id, leg, side, price, size, 'FAK')` | Execute by share count with a price guard. Use `'FOK'` for all-or-none. |
+| `orders.buyUsd(id, leg, maxPrice, dollars)` | Buy against a dollar principal budget, with fees reserved separately. |
+| `orders.cancel(id)` | Request cancellation. Fills can still arrive in flight. |
+| `orders.split(id, size)` / `orders.merge(id, size)` | Reserve collateral or matched pairs until completion. |
+
+For a dated limit, supply the signed expiration in milliseconds as the last argument to `maker` or `limit`. Set `takerFeeRate` on each market that permits taking, including an explicit zero for a fee-free market. Tick changes are checked at venue arrival. [Read the execution and fee assumptions](docs/backtesting.md) before using historical data.
+
+## Use the library
+
+```ts
+import { demoTape, runBacktest, writeBacktestReport } from './src/index.mts';
+
+const report = runBacktest(demoTape(), { strategyId: 'synthetic-demo' });
+console.log(report.range);
+console.log(writeBacktestReport(report));
+```
+
+Supply a tape with recorded commands or a command-free tape plus `{ strategyFactory: createStrategy }`. Use `--reader local/read.mjs` to load existing archives through a custom reader. Declare `depthLeg` as 0 or 1 only when a recording deliberately contains one native depth stream. Local strategy and reader modules run with your process privileges. Use only modules you trust.
+
+Every CLI run writes a new folder with an offline HTML viewer, JSON summary, full event log, CSVs for orders, fills, market outcomes, equity, percentiles and tail events, and file checksums. [Output definitions and exit codes](docs/backtesting.md#outputs) explain what is counted. Keep reports private when using your own data.
+
+## Existing maker replays
 
 ```sh
 node examples/elevenShares.mts
-```
-
-```text
-2 trade reports | 1 unique trade | 11 shares
-Depth uses the sum of the two displays.
-4 shares ahead of the first order
-sellUp  SELL up at 0.60  filled 5 of 5
-buyDown  BUY down at 0.40  filled 2 of 5
-4 + 5 + 2 = 11 shares accounted for
-```
-
-The two books each display 2 shares ahead. Selling Up at 0.60 and buying Down at 0.40 compete in the same queue in this model. We place a 5-share sell first and a 5-share buy second. The same 11-share trade is reported on both books. With 4 shares ahead, 7 reach our orders, in arrival order. The second order still has 3 shares unfilled.
-
-If the same 2 resting shares appear on both books, try the overlapping-depth assumption. The same trade now splits **2 + 5 + 4 = 11**. Both runs use the same [small, editable tape](examples/elevenShares.json). The example computes its output from the replay audit.
-
-```sh
 node examples/elevenShares.mts --mirrored-depth
-```
-
-## Replay your orders
-
-Copy the example JSON and replace its market metadata, public events and commands with yours. Timestamps are milliseconds. Each feed input has both a local receive time and an exchange time. Run the CLI to see the fills and save the complete order history to a new file.
-
-```sh
 node bin/replay.mts examples/elevenShares.json --audit audit.json
 ```
 
-You can also use the engine directly from a checkout.
+The original 11-share example still allocates one trade across both books. Summed depth gives **4 + 5 + 2** and overlapping depth gives **2 + 5 + 4**. The low-level `replayMaker` API and `maker-replay` CLI retain their recording-oriented defaults. The [optional recorder](docs/recording.md) only reads public data.
 
-```ts
-import { readFileSync } from 'node:fs';
-import { parseTape, replayMaker } from './src/index.mts';
-
-const tape = parseTape(JSON.parse(readFileSync('examples/elevenShares.json', 'utf8')));
-const result = replayMaker(tape);
-console.table(result.audit.filter(event => event.kind === 'match'));
-```
-
-For a tape without recorded commands, pass a synchronous `strategy` callback to `replayMaker`, or use `--policy` with a trusted local module that default-exports one. It receives only observations available to it at that time. The [input and timing guide](docs/replay.md) covers cancellations, receipts, missing data, and how to supply your own latency measurements.
-
-## What the engine accounts for
-
-- **Queue and trade volume.** Both outcomes share an economic price queue. Matching public prints consume visible shares ahead and then fill your orders first-in, first-out. A depth reduction alone creates no fill.
-- **Time.** Orders enter the queue when they take effect. A trade may arrive while a cancellation is in flight. The strategy sees public data at local receipt and fills at their modeled notification time.
-- **Capital.** Markets share one simulated cash balance. Buy orders reserve cash, sell orders reserve shares, and a fill can precede asset availability. Split, merge and payout entries support receipt-based accounting.
-- **Evidence.** The audit retains the input trade identity for each match. Gaps or trades with ambiguous identities can make the market's net result unavailable. Public depth gives an estimate of queue position. Private exchange priority is unobserved.
-
-The default replay assumes zero added latency. Recorded per-order timing and caller-supplied latency samples are supported. There are no trading signals, tuned profiles, exchange credentials or order-submission routes in this repository.
-
-## Tests and optional package build
+## Verify a checkout
 
 ```sh
-node --test "tests/*.test.mts"
-```
-
-The tests exercise duplicate prints, complementary orders, partial fills, cancel races, shared cash, delayed settlement, interrupted journals and seeded latency sampling. To build distributable JavaScript and TypeScript declarations, install the locked development tools.
-
-```sh
+npm test
 npm ci
-npm run build
+npm run check
+npm run check:package
 npm pack
 ```
 
-## Optional public market recording
-
-The [recorder](docs/recording.md) reads Polymarket's public market WebSocket into an append-only journal. It requires internet access. The offline example, replay engine and tests do not connect to the exchange.
+The package check installs the actual archive into an empty directory and exercises its types, API and executables. In another project install the local archive with `npm install /path/to/binary-maker-replay-0.2.0.tgz` and import from `binary-maker-replay`. See [contributing](CONTRIBUTING.md) for the test and data boundaries.

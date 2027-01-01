@@ -1,6 +1,6 @@
 import { closeSync, fstatSync, fsyncSync, ftruncateSync, openSync, readSync, writeFileSync } from 'node:fs';
 import { journalBlocks } from './journalBlocks.mts';
-import type { MakerInput, MakerMarket } from './replay.mts';
+import type { MakerInput, MakerMarket } from './contracts.mts';
 
 type NoTime<T> = T extends unknown ? Omit<T, 'at'> : never;
 export type MakerPayload = NoTime<MakerInput>;

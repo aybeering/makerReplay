@@ -1,18 +1,62 @@
 {
   "name": "binary-maker-replay",
-  "version": "0.1.0",
-  "description": "Deterministic maker order replay for complementary binary outcome markets.",
+  "version": "0.2.0",
+  "description": "Offline maker and taker backtesting for binary prediction markets with execution ranges and audit reports.",
   "type": "module",
   "license": "MIT",
-  "engines": { "node": ">=24.0.0" },
-  "exports": { ".": { "types": "./dist/src/index.d.mts", "import": "./dist/src/index.mjs" } },
-  "bin": { "maker-replay": "./dist/bin/replay.mjs", "maker-record": "./dist/bin/record.mjs" },
-  "files": ["dist", "src", "bin", "docs", "examples", "tests", "tsconfig.json", "README.zh-CN.md"],
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.mts",
+      "import": "./dist/src/index.mjs"
+    }
+  },
+  "bin": {
+    "maker-replay": "./dist/bin/replay.mjs",
+    "maker-record": "./dist/bin/record.mjs",
+    "maker-backtest": "./dist/bin/backtest.mjs"
+  },
+  "files": [
+    "dist/src",
+    "dist/bin",
+    "src",
+    "bin",
+    "docs",
+    "examples/elevenShares.json",
+    "examples/elevenShares.mts",
+    "examples/oneOrder.mts",
+    "examples/publicFrames.json",
+    "examples/scenarios.json",
+    "tests",
+    "scripts/check-package.mjs",
+    "tsconfig.json",
+    "tsconfig.check.json",
+    "CONTRIBUTING.md",
+    "README.zh-CN.md"
+  ],
   "scripts": {
     "test": "node --test \"tests/*.test.mts\"",
     "example": "node examples/elevenShares.mts",
     "build": "tsc -p tsconfig.json",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "backtest": "node bin/backtest.mts",
+    "check": "tsc -p tsconfig.check.json",
+    "check:package": "npm run build && node scripts/check-package.mjs"
   },
-  "devDependencies": { "@types/node": "24.10.0", "typescript": "5.9.3" }
+  "devDependencies": {
+    "@types/node": "24.10.0",
+    "typescript": "5.9.3"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aybeering/makerReplay.git"
+  },
+  "keywords": [
+    "polymarket",
+    "backtesting",
+    "order-book",
+    "prediction-markets"
+  ]
 }

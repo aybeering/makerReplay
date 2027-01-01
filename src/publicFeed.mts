@@ -1,5 +1,5 @@
-import type { MakerInput, MakerMarket } from './replay.mts';
-import { checkInput } from './tape.mts';
+import type { MakerInput, MakerMarket } from './contracts.mts';
+import { checkInput } from './validation.mts';
 
 /** Normalize public CLOB market frames. No private channel, authentication or order routing. */
 export function decodePublicFrame(raw: string, market: MakerMarket, receivedAt: number): MakerInput[] {
