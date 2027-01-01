@@ -17,12 +17,24 @@ export function printIdentity(e: Extract<MarketEvent, {type: 'last_trade_price'}
   return [e.transactionHash || e.timestamp, norm.side, tick(norm.price), Math.round(e.size * 1e6)].join('/');
 }
 
+type Level = { quantity:number; printed:number; updatedAt:number };
+const remaining = (level?:Level) => level ? Math.max(0,level.quantity-level.printed) : 0;
+
 class NativeBook {
   depthAt?: number;
-  levels = { BUY: new Map<number, number>(), SELL: new Map<number, number>() };
+  levels = { BUY: new Map<number, Level>(), SELL: new Map<number, Level>() };
   top: Partial<Record<Side, number | null>> = {};
   seen = false;
   sequence?: bigint;
+  publish(side:Side, p:number, quantity:number, updatedAt:number) {
+    if (quantity > 0) this.levels[side].set(p,{quantity,printed:0,updatedAt});
+    else this.levels[side].delete(p);
+  }
+  print(side:Side, p:number, quantity:number, at:number) {
+    const level=this.levels[side].get(p);
+    // Only an absolute observation of this native level at the print time includes the trade.
+    if (level && level.updatedAt < at) level.printed+=quantity;
+  }
   best(side: Side) {
     if (this.top[side] !== undefined) return this.top[side];
     const prices = this.levels[side].keys();
@@ -36,9 +48,6 @@ class NativeBook {
  * A print consumes one volume budget, including when both token subscriptions carry it. */
 export class BinaryBook {
   private used = { BUY: new Map<number, number>(), SELL: new Map<number, number>() };
-  private prints = { BUY: new Map<number, number>(), SELL: new Map<number, number>() };
-  private publishedAt = { BUY: new Map<number, number>(), SELL: new Map<number, number>() };
-  private snapshotAt = -Infinity;
   private identified = new Map<string, string>();
   private native = [new NativeBook(), new NativeBook()];
   private resting = new Set<ReturnType<MakerQueue['place']>>();
@@ -61,21 +70,19 @@ export class BinaryBook {
   }
   disconnect() {
     this.native = [new NativeBook(), new NativeBook()];
-    for (const side of ['BUY', 'SELL'] as const) {
-      this.used[side].clear(); this.prints[side].clear(); this.publishedAt[side].clear();
-    }
-    this.snapshotAt = -Infinity;
+    this.used.BUY.clear(); this.used.SELL.clear();
     this.queue.invalidate(this.tokens[0]);
   }
   place(intent: Intent, at: number, afterSweep = false) {
     const leg = this.tokens.indexOf(intent.assetId);
     const normalized = yesOrder(leg, intent.side, intent.price);
     // Historical L2 still shows levels removed by our own earlier sweeps.
-    const contra = flip(normalized.side);
-    const cleared = (this.used[contra].size > 0 || this.prints[contra].size > 0) && !this.wouldCross(normalized,1);
-    const swept = units(this.used[normalized.side].get(tick(normalized.price)) ?? 0);
+    const side = normalized.side, price=tick(normalized.price), top = this.best(flip(side));
+    const crossed = top !== null && (side === 'BUY' ? price >= top : price <= top);
+    const cleared = crossed && !this.wouldCross(normalized,1);
+    const visible = Math.max(0,this.depth(side,price)-units(this.used[side].get(price) ?? 0));
     const order = this.queue.place({ ...intent, assetId: this.tokens[0], ...normalized },
-      at, afterSweep || cleared ? at : undefined, swept);
+      at, afterSweep || cleared ? at : undefined, visible);
     this.queue.advance(at);
     if (order.status === 'resting') this.resting.add(order);
     return order;
@@ -102,18 +109,21 @@ export class BinaryBook {
     return ids;
   }
   private depth(side: Side, p: number) {
-    const a = this.native[0].levels[side].get(p) ?? 0, b = this.native[1].levels[flip(side)].get(10_000 - p) ?? 0;
-    return this.overlap ? Math.max(a, b) : a + b;
+    const a = this.native[0].levels[side].get(p), b = this.native[1].levels[flip(side)].get(10_000 - p);
+    const visible=Math.max(remaining(a),remaining(b));
+    if (!a || !b || this.overlap) return units(visible);
+    // Summed queue estimates spend only one public print even when both displays were stale.
+    return units(Math.max(visible,a.quantity+b.quantity-Math.max(a.printed,b.printed)));
   }
   // Equivalent asks on the two streams may be the same liquidity. Never add them for a taker.
-  private displayed(side: Side, p: number) {
-    return micro(Math.max(this.native[0].levels[side].get(p) ?? 0, this.native[1].levels[flip(side)].get(10_000 - p) ?? 0));
+  private displayed(side: Side, p: number, field: 'quantity'|'remaining'='quantity') {
+    const a=this.native[0].levels[side].get(p), b=this.native[1].levels[flip(side)].get(10_000-p);
+    return field==='remaining' ? Math.max(remaining(a),remaining(b)) : Math.max(a?.quantity ?? 0,b?.quantity ?? 0);
   }
   private refresh(side: Side, p: number) {
     const depth = this.displayed(side, p);
     const used = Math.min(depth, this.used[side].get(p) ?? 0);
     if (used) this.used[side].set(p, used); else this.used[side].delete(p);
-    this.prints[side].delete(p);
   }
   /** Immutable historical quotes plus a local consumption overlay shared by all orders in the path. */
   liquidity(order: Pick<ImmediateOrder,'leg'|'side'|'price'>, fraction: number): Liquidity[] | null {
@@ -129,8 +139,7 @@ export class BinaryBook {
     // A top-only change cannot supply executable depth at a new best price.
     if ((sorted.find(p => this.displayed(side, p) > 0) ?? null) !== this.best(side)) return null;
     return sorted.map(p => {
-      const displayed = this.displayed(side, p);
-      const remaining = Math.max(0, displayed - (this.prints[side].get(p) ?? 0));
+      const remaining = this.displayed(side, p, 'remaining');
       const used = this.used[side].get(p) ?? 0;
       return {
         price: (order.leg === 0 ? p : 10_000 - p) / 10_000,
@@ -170,10 +179,9 @@ export class BinaryBook {
         if (!earlier) this.coarseIds.set(evidence, { leg, affected });
       }
       if (!this.queue.event({ ...e, ...stamp, ...norm, makerSide, executionId: evidence })) return;
-      const px = tick(norm.price);
-      // A same-timestamp absolute update is authoritative regardless of frame order.
-      if (this.snapshotAt !== e.timestamp && this.publishedAt[makerSide].get(px) !== e.timestamp)
-        this.prints[makerSide].set(px, (this.prints[makerSide].get(px) ?? 0) + micro(e.size));
+      const px = tick(norm.price), quantity = micro(e.size);
+      this.native[0].print(makerSide,px,quantity,e.timestamp);
+      this.native[1].print(flip(makerSide),10_000-px,quantity,e.timestamp);
       const through: string[] = [];
       for (const order of this.resting) {
         if (order.status !== 'resting') this.resting.delete(order);
@@ -197,19 +205,17 @@ export class BinaryBook {
     };
     if (e.type === 'book' || (e.type === 'price_change' && e.changes.length)) b.depthAt = e.timestamp;
     if (e.type === 'book') {
-      this.snapshotAt = e.timestamp;
       b.top = {};
       for (const [side, levels] of [['BUY', e.bids], ['SELL', e.asks]] as const) {
         b.levels[side].clear();
         for (const l of levels) {
-          const size = Number(l.size) - (l.ownSize ?? 0);
-          if (size > 0) b.levels[side].set(tick(l.price), size);
+          b.publish(side,tick(l.price),micro(Number(l.size))-micro(l.ownSize ?? 0),e.timestamp);
         }
       }
       b.seen = true;
       if (!this.ready) return;
       for (const side of ['BUY','SELL'] as const) {
-        for (const p of new Set([...this.used[side].keys(), ...this.prints[side].keys()])) this.refresh(side, p);
+        for (const p of this.used[side].keys()) this.refresh(side, p);
       }
       const levels = (side: Side) => {
         const keys = new Set([...this.native[0].levels[side].keys(), ...Array.from(this.native[1].levels[flip(side)].keys(), p => 10_000 - p)]);
@@ -218,15 +224,13 @@ export class BinaryBook {
       this.queue.event({ ...stamp, type: 'book', bids: levels('BUY'), asks: levels('SELL') });
     } else if (e.type === 'price_change') {
       const changes = e.changes.map(c => {
-        const p = tick(c.price), qty = Math.max(0, Number(c.size) - (c.ownSize ?? 0));
-        if (qty > 0) b.levels[c.side].set(p, qty);
-        else b.levels[c.side].delete(p);
+        const p = tick(c.price);
+        b.publish(c.side,p,micro(Number(c.size))-micro(c.ownSize ?? 0),e.timestamp);
         delete b.top[c.side];
         if (c.bestBid !== undefined) b.top.BUY = tick(c.bestBid) || null;
         if (c.bestAsk !== undefined) b.top.SELL = tick(c.bestAsk) < 10_000 && tick(c.bestAsk) > 0 ? tick(c.bestAsk) : null;
         const norm = yesOrder(leg, c.side, Number(c.price));
         this.refresh(norm.side, tick(norm.price));
-        this.publishedAt[norm.side].set(tick(norm.price),e.timestamp);
         return { ...norm, size: this.depth(norm.side, tick(norm.price)) };
       });
       if (!this.ready) return;

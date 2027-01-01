@@ -57,9 +57,9 @@ class PriceQueue {
 
   constructor(known: boolean) { this.known = known; }
 
-  join(order: Ticket, fraction: number, swept: number) {
+  join(order: Ticket, fraction: number, visible?: number) {
     const earlier = this.orders.at(-1);
-    const remaining = Math.max(0,this.shown-swept);
+    const remaining = visible ?? this.shown;
     order.externalAhead = shares(Math.max(remaining * fraction, earlier?.externalAhead ?? 0));
     order.flowAhead = shares(order.externalAhead + (earlier ? earlier.flowAhead - earlier.externalAhead : 0));
     if (this.known) order.queueAheadAtArrival = order.externalAhead + this.orders.reduce((sum, o) => sum + o.size - o.filled, 0);
@@ -140,7 +140,7 @@ class AssetBook {
   }
 }
 
-type Command = { at: number; kind: 'place' | 'cancel'; order: Ticket; accepted?: boolean; swept?: number };
+type Command = { at: number; kind: 'place' | 'cancel'; order: Ticket; accepted?: boolean; visible?: number };
 export class MakerQueue {
   readonly tokens: readonly [string, string];
   readonly profile: QueueProfile;
@@ -208,12 +208,12 @@ export class MakerQueue {
     return ahead;
   }
 
-  place(intent: Intent, sentAt: number, venueArrival?: number, swept = 0) {
+  place(intent: Intent, sentAt: number, venueArrival?: number, visible?: number) {
     const { id, assetId, side, price, size } = intent;
     const order: Ticket = { id, assetId, side, price, size, sentAt, externalAhead: 0, flowAhead: 0, filled: 0, status: 'pending' };
     this.orders.set(order.id, order);
     this.schedule({ at: venueArrival ?? sentAt + this.profile.entryLatencyMs, kind: 'place', order,
-      accepted: venueArrival !== undefined, swept });
+      accepted: venueArrival !== undefined, visible });
     return order;
   }
 
@@ -227,7 +227,7 @@ export class MakerQueue {
     if (last && last.at > command.at) this.commands.sort((a, b) => a.at - b.at);
   }
 
-  private activate(order: Ticket, at: number, accepted?: boolean, swept = 0) {
+  private activate(order: Ticket, at: number, accepted?: boolean, visible?: number) {
     const book = this.books.get(order.assetId)!;
     const other = this.books.get(this.tokens[0] === order.assetId ? this.tokens[1] : this.tokens[0])!;
     order.arrivedAt = at;
@@ -249,7 +249,7 @@ export class MakerQueue {
     const level = book.level(order.side, tick);
     const best = book.best(order.side);
     if (!level.known && best !== null && (order.side === 'BUY' ? order.price > best : order.price < best)) level.known = true;
-    level.join(order, this.profile.aheadFraction, swept);
+    level.join(order, this.profile.aheadFraction, visible);
   }
 
   /** Public prints at a timestamp precede venue commands at that same timestamp. */
@@ -260,8 +260,8 @@ export class MakerQueue {
       this.depthTime = undefined;
     }
     while (this.commands.length && (inclusive ? this.commands[0].at <= at : this.commands[0].at < at)) {
-      const { kind, at: due, order, accepted, swept } = this.commands.shift()!;
-      if (kind === 'place' && order.status === 'pending') this.activate(order, due, accepted, swept);
+      const { kind, at: due, order, accepted, visible } = this.commands.shift()!;
+      if (kind === 'place' && order.status === 'pending') this.activate(order, due, accepted, visible);
       else if (kind === 'cancel' && order.status === 'pending') order.status = 'cancelled';
       else if (kind === 'cancel' && order.status === 'resting') {
         const level = this.books.get(order.assetId)!.level(order.side, ticks(order.price));

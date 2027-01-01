@@ -128,3 +128,44 @@ test('large decimal levels keep valid microshare precision without relaxing the 
   assert.throws(()=>parseTape(level('16526.8100005')),/price changes/);
   assert.throws(()=>parseTape(level(1e15)),/price changes/);
 });
+
+test('a snapshot or delta on the other book cannot revive a consumed native level',()=>{
+  for (const leg of [0,1] as const) {
+    const assetId=market.tokens[leg], other=market.tokens[1-leg];
+    const first=feed({type:'book',assetId,timestamp:0,bids:[],asks:[{price:.52,size:2}]});
+    const empty=feed({type:'book',assetId:other,timestamp:0,bids:[],asks:[]});
+    const trade=feed({type:'last_trade_price',assetId,timestamp:5,side:'BUY',price:.52,size:2,executionId:'print'});
+    for (const updatedAt of [5,6]) for(const update of [
+      feed({type:'book',assetId:other,timestamp:updatedAt,bids:[],asks:[]}),
+      feed({type:'price_change',assetId:other,timestamp:updatedAt,changes:[{side:'BUY',price:.48,size:0}]}),
+    ]) for(const order of [[update,trade],[trade,update]]) {
+      const source=data([first,empty,...order,cmd(10,orders.taker('buyer',leg,'BUY',.52,2)),
+        cmd(15,orders.maker('next',leg===1?0:1,'BUY',.48,1)),outcome()]);
+      const p=runBacktest(source,one).paths[0];
+      assert.equal(p.execution.takerShares,0);
+      assert.equal(p.execution.reasons.noLiquidity,1);
+      assert.equal(p.audit.find(e=>e.kind==='arrival'&&e.id==='next')?.ahead,0);
+      assert.equal(p.netUsd,0);
+    }
+  }
+});
+test('the updated display and only the residual on the stale mirror can supply liquidity',()=>{
+  const trade=feed({type:'last_trade_price',assetId:'a',timestamp:5,side:'BUY',price:.5,size:2,executionId:'event'});
+  for(const refreshed of [0,1,3]) for (const update of [
+    feed({type:'book',assetId:'b',timestamp:5,bids:[{price:.5,size:refreshed}],asks:[]}),
+    feed({type:'price_change',assetId:'b',timestamp:5,changes:[{side:'BUY',price:.5,size:refreshed}]}),
+  ]) for(const pair of [[trade,update],[update,trade]]) {
+    const r=runBacktest(data([...book(),...pair,cmd(9,orders.taker('buyer',0,'BUY',.5,6)),outcome()]),one).paths[0];
+    assert.equal(r.execution.takerShares,refreshed);
+    assert.equal(r.affectedMarkets,0);
+  }
+});
+
+test('summed priority consumes each print once, even when it exceeds either native display',()=>{
+  for (const size of [1,2,3,4,5]) {
+    const trade=feed({type:'last_trade_price',assetId:'a',timestamp:5,side:'BUY',price:.5,size,executionId:'print'});
+    const p=runBacktest(data([...book(),trade,cmd(10,orders.maker('next',1,'BUY',.5,1)),outcome()]),
+      {scenarios:[{name:'sum',makerDepth:'sum'}]}).paths[0];
+    assert.equal(p.execution.queueAheadShares.max,Math.max(0,4-size));
+  }
+});
