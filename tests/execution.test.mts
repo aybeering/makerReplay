@@ -110,3 +110,35 @@ test('marketable limits settle after delayed acknowledgements, including both si
   assert.equal(r.scoredNetExRebate,-.80894);
   assert.equal(r.availableUsd,9.19106);
 });
+
+test('a remainder below 0.01 shares is cancelled on venue time and released only after the fill notice',()=>{
+  const inputs=[...book(),cmd(1,o.maker('first',0,'BUY',.4,1)),cmd(2,o.maker('next',0,'BUY',.4,1)),
+    print(5,.4,.995,35),print(6,.4,.5,36),outcome()];
+  const before=run(inputs,{until:40,latency:fixedLatency({noticeMs:50})});
+  assert.equal(before.reservedUsd,.8);
+  const r=run(inputs,{latency:fixedLatency({noticeMs:50})});
+  assert.deepEqual(matches(r),[['first',.4,.995,0],['next',.4,.5,0]]);
+  assert.deepEqual(r.audit.filter(x=>x.kind==='remainderCancelled').map(x=>[x.id,x.at,x.size]),[['first',5,.005]]);
+  assert.equal(r.audit.find(x=>x.kind==='orderClosed' && x.id==='first')?.at,55);
+  assert.equal(r.scoredNetExRebate,.897);
+  assert.equal(r.reservedUsd,0);
+});
+test('a remainder of exactly 0.01 shares stays in the queue even below the submission minimum',()=>{
+  const r=run([...book(),cmd(1,o.maker('q',0,'BUY',.4,1)),print(5,.4,.99),print(6,.4,.5),outcome()]);
+  assert.deepEqual(matches(r),[['q',.4,.99,0],['q',.4,.01,0]]);
+  assert.equal(r.audit.filter(x=>x.kind==='remainderCancelled').length,0);
+});
+test('a marketable limit cannot queue a dust remainder across the maker and taker boundary',()=>{
+  const r=run([...book(),cmd(1,o.limit('mixed',0,'BUY',.55,2)),print(5,.55,1),outcome()],{takerDepthFraction:.9975});
+  assert.deepEqual(matches(r),[['mixed',.5,1.995,.00998]]);
+  assert.deepEqual(statuses(r),['partial']);
+  assert.equal(r.audit.find(x=>x.kind==='remainderCancelled')?.size,.005);
+  assert.equal(r.reservedUsd,0);
+});
+test('the guarded USD amount must encode at least the minimum number of shares',()=>{
+  const r=run([...book(),cmd(1,o.buyUsd('small',0,.55,.54)),cmd(2,o.buyUsd('exact',0,.55,.55)),outcome()]);
+  assert.deepEqual(statuses(r),['venueRules','filled']);
+  assert.deepEqual(matches(r),[['exact',.5,1.1,.0055]]);
+  const coarse=run([...book(),cmd(1,o.buyUsd('rounding',0,.7,.02)),outcome()],{markets:[{...market,tickSize:.1,minSize:.01}]});
+  assert.deepEqual(statuses(coarse),['venueRules']);
+});

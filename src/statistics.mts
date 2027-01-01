@@ -43,7 +43,7 @@ export function executionSummary(audit: Audit[], cutoff: number, feed: ReturnTyp
   const count = { attempted: 0, submitted: 0, resting: 0, filled: 0, partial: 0, unfilled: 0,
     makerFills: 0, takerFills: 0, cancels: 0, cancelled: 0, cancelRaceFills: 0, skippedCancels: 0,
     splits: 0, merges: 0, failedOperations: 0, missingAcks: 0, missingOrderAcks: 0, missingCancelAcks: 0,
-    pendingAcks: 0, pendingOrders: pendingOrders.length, localRejects: 0, venueRejects: 0 };
+    pendingAcks: 0, pendingOrders: pendingOrders.length, localRejects: 0, venueRejects: 0, autoCancelledRemainders: 0 };
   const status = new Map<string,number>(), rejection = (s: string) => status.set(s,(status.get(s) ?? 0)+1);
   const orders = new Map<string, { sent: number; target: number; byValue: boolean; done: number }>();
   const operations = new Map<string, Audit>(), outcomes = new Map<string, number>(), cancels = new Map<string, number>();
@@ -83,6 +83,7 @@ export function executionSummary(audit: Audit[], cutoff: number, feed: ReturnTyp
       if (!['resting','filled','partial'].includes(String(row.status))) rejection(String(row.status));
     } else if (kind === 'localReject') { count.localRejects++; rejection(String(row.reason)); }
     else if (kind === 'cancelSkipped') count.skippedCancels++;
+    else if (kind === 'remainderCancelled') count.autoCancelledRemainders++;
     else if (kind === 'cancelResult') {
       if (row.status === 'cancelled') count.cancelled++;
       cancels.delete(id);

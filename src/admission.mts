@@ -4,6 +4,7 @@ import type { BinaryBook } from './orderBook.mts';
 import type { Execution } from './taker.mts';
 import { sweep } from './taker.mts';
 import { micro, units } from './wallet.mts';
+import { minimumRemainder } from './rules.mts';
 
 type Order = ImmediateOrder | PassiveOrder;
 type Admission = { status:string; ticket?:Ticket; fills:Execution[]; issue?:string };
@@ -26,6 +27,7 @@ export function admit(a: Order, spec: MakerMarket, book: BinaryBook, at: number,
   }
   if (a.kind !== 'place') throw Error('A taker cannot rest');
   const remaining=micro(a.size)-fills.reduce((sum,f)=>sum+f.quantity,0);
+  if (fills.length && remaining < micro(minimumRemainder)) return {status:'partial',fills};
   const ticket = book.place({id:a.id,assetId:spec.tokens[a.leg],side:a.side,price:a.price,size:units(remaining)},at,!!immediate);
   return { status:ticket.status==='rejected'?'postOnlyCrossed':'resting',ticket,fills };
 }

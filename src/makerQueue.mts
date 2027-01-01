@@ -1,3 +1,5 @@
+import { minimumRemainder } from './rules.mts';
+
 /** One binary market. Public prices are dollars, internal price keys are 1/10,000 dollar. */
 export type Side = 'BUY' | 'SELL';
 type Level = { price: number | string; size: number | string; ownSize?: number };
@@ -36,6 +38,7 @@ export interface Ticket extends Intent {
   arrivedAt?: number;
   arrivalBook?: BookSnapshot;
   queueAheadAtArrival?: number;
+  cancelledRemainder?: number;
   externalAhead: number;
   flowAhead: number;
   filled: number;
@@ -349,7 +352,12 @@ export class MakerQueue {
     // A public execution reports shares at this price. A sweep arrives as separate price-level prints.
     level.consume(size, (order, quantity) => {
       order.filled = shares(order.filled + quantity);
-      if (order.size - order.filled < epsilon) order.status = 'filled';
+      const remaining = shares(order.size - order.filled);
+      if (remaining < epsilon) order.status = 'filled';
+      else if (remaining < minimumRemainder) {
+        order.status = 'cancelled';
+        order.cancelledRemainder = remaining;
+      }
       this.fills.push({ orderId: order.id, timestamp, price: order.price, size: quantity });
     });
     level.shown = Math.max(0, level.shown - size);

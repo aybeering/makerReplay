@@ -183,6 +183,10 @@ export function replayMaker(options: ReplayOptions) {
         applyPayouts(market, minedAt);
       });
     });
+    if (!execution && order.venue?.cancelledRemainder !== undefined) {
+      recorded(market,exchangeAt,'remainderCancelled',{id:post.id,size:order.venue.cancelledRemainder});
+      reconcile(market,order,exchangeAt);
+    }
   }
   function chainReceipt(market: Market, at: number, operation: string, success: boolean, fee: number, receipt: string,
                         cashDeltaUsd?: number, shareDeltas?: [number, number]) {
@@ -255,7 +259,8 @@ export function replayMaker(options: ReplayOptions) {
           if (rejected) { order.cancelSent = false; notice(market, ackAt, {kind:'cancelResult',id,status:'recordedRejection'}); return; }
           const stillLive = order.venue.status === 'resting';
           if (stillLive) order.cancelSent = false;
-          notice(market, ackAt, { kind: 'cancelResult', id, status: order.venue.status === 'cancelled' ? 'cancelled' : 'notCancelled' });
+          const byRequest = order.venue.status === 'cancelled' && order.venue.cancelledRemainder === undefined;
+          notice(market, ackAt, { kind: 'cancelResult', id, status: byRequest ? 'cancelled' : 'notCancelled' });
           if (!stillLive) reconcile(market, order, ackAt);
         });
       };
@@ -328,6 +333,8 @@ export function replayMaker(options: ReplayOptions) {
         order.venue = result.ticket;
         for (const exec of result.fills)
           fill(market, order, units(exec.quantity), effectiveAt, effectiveAt, 'arrivalDepth', exec);
+        if (status === 'partial' && action.kind === 'place')
+          recorded(market,effectiveAt,'remainderCancelled',{id,size:units(micro(action.size)-order.matchedQty)});
         if (status === 'resting' && action.kind === 'place' && action.expirationMs !== undefined && action.expirationMs - 60_000 < market.spec.endMs) {
           const expires = action.expirationMs - 60_000;
           later(expires, -1, () => {
