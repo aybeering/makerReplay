@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { MakerStrategy } from './contracts.mts';
-import { replayMaker } from './replay.mts';
+import { replayWithFeeds } from './replay.mts';
 import { parseTape } from './tape.mts';
-import { inferTickChanges } from './rules.mts';
+import { recording } from './recording.mts';
 import { riskReport } from './risk.mts';
-import { executionSummary, feedDelays } from './statistics.mts';
+import { executionSummary } from './statistics.mts';
 import { checkKeys, configure, defaultScenarios } from './scenarios.mts';
 import type { Scenario } from './scenarios.mts';
 import { micro, units } from './wallet.mts';
@@ -46,33 +46,23 @@ export function runBacktest(value: unknown, options: BacktestOptions = {}) {
   const redemption = options.redemption ?? (hasPayout ? 'recorded' : 'model');
   if (![operations,redemption].every(mode => mode === 'recorded' || mode === 'model')) throw Error('Invalid receipt mode');
   const cutoff = options.until ?? Infinity;
-  const extra = tickPolicy === 'infer-extremes' ? inferTickChanges(markets,tape.inputs.filter(i => i.at <= cutoff)) : [];
-  const inputs = extra.length ? [...tape.inputs,...extra] : tape.inputs;
-  const inputHash = createHash('sha256').update(JSON.stringify([tape.version,cashUsd,markets]));
-  for (const row of tape.inputs) inputHash.update('\n').update(JSON.stringify(row));
-  const tapeSha256 = inputHash.digest('hex');
+  const source=recording(tape,cutoff,tickPolicy==='infer-extremes');
   const strategyId = options.strategyId ?? (options.strategyFactory ? digest(String(options.strategyFactory)) : 'tape');
-  const metadata = {
-    engineVersion, tapeSha256, strategyId, inputCount:tape.inputs.length, openingCashUsd:cashUsd,
-    ...(options.readerId && { readerId:options.readerId }),
-    operations, redemption, tickPolicy, inferredTickChanges:extra.length, until:options.until ?? null,
-    scenariosSource:options.scenarios ? 'custom' : 'illustrative',
-    runSha256:digest([engineVersion,tapeSha256,strategyId,operations,redemption,tickPolicy,cutoff,scenarios,options.readerId]),
-  };
-  const sharedFeed = feedDelays(inputs,cutoff);
+  const inputs = source.inputs;
   const strategies = new Set<MakerStrategy>();
   const paths = configs.map(({latency,settings:s}) => {
     const strategy = options.strategyFactory?.();
     if (options.strategyFactory && (typeof strategy !== 'function' || strategies.has(strategy)))
       throw Error('strategyFactory must return a fresh callback for every scenario');
     if (strategy) strategies.add(strategy);
-    const replay = replayMaker({ cashUsd, markets, inputs, latency, strategy, drain:true, until:options.until,
+    const {feeds,finish} = source.open();
+    const replay = replayWithFeeds({ cashUsd, markets, inputs, latency, strategy, drain:true, until:options.until,
       mirroredDepth:s.makerDepth === 'overlap', queueAheadFraction:s.queueAheadFraction, cancelCreditFraction:s.cancelCreditFraction,
       takerDepthFraction:s.takerDepthFraction, maxBookAgeMs:s.maxBookAgeMs,
       operations:operations === 'model' ? {splitMs:s.splitMs,splitFeeUsd:s.splitFeeUsd,mergeFeeUsd:s.mergeFeeUsd} : undefined,
       redemptionMs:redemption === 'model' ? s.redemptionMs : undefined,
-    });
-    const { perMarket, execution, latencyMs } = executionSummary(replay.audit, cutoff, sharedFeed, replay.pendingOrders);
+    },feeds);
+    const { perMarket, execution, latencyMs } = executionSummary(replay.audit, cutoff, finish(), replay.pendingOrders);
     const risk = riskReport(replay,cashUsd,markets,options.until);
     const rows = risk.markets.map((m,i) => ({...m, openMs:markets[i].openMs, endMs:markets[i].endMs,
       ...perMarket.get(m.market) ?? {fills:0,makerShares:0,takerShares:0,volumeUsd:0} }));
@@ -92,6 +82,14 @@ export function runBacktest(value: unknown, options: BacktestOptions = {}) {
       execution, latencyMs, risk:risk.risk, audit:replay.audit, commands:replay.commands,
     };
   });
+  const identity=source.identity();
+  const metadata = {
+    engineVersion, ...identity, strategyId, openingCashUsd:cashUsd,
+    ...(options.readerId && { readerId:options.readerId }),
+    operations, redemption, tickPolicy, until:options.until ?? null,
+    scenariosSource:options.scenarios ? 'custom' : 'illustrative',
+    runSha256:digest([engineVersion,identity.tapeSha256,strategyId,operations,redemption,tickPolicy,cutoff,scenarios,options.readerId]),
+  };
   const ranked = paths.filter(p => p.netUsd !== null).map(p => ({name:p.name,netUsd:p.netUsd!})).sort((a,b)=>a.netUsd-b.netUsd);
   const range = ranked.length === paths.length && paths.length >= 2
     ? { worst:ranked[0], best:ranked.at(-1)!, widthUsd:units(micro(ranked.at(-1)!.netUsd)-micro(ranked[0].netUsd)) } : null;

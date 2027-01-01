@@ -56,6 +56,11 @@ export interface ReplayOptions {
 /** Frozen inputs and profile determine the entire run. Only local observations can call a strategy.
  * Ties: public exchange events, expiry, venue commands, private notices, local inputs. */
 export function replayMaker(options: ReplayOptions) {
+  return replayWithFeeds(options,[]);
+}
+
+/** A new feed cannot have work earlier than its lower bound on either clock. */
+export function replayWithFeeds(options: ReplayOptions, feeds: {fromMs:number; load():MakerInput[]}[]) {
   if (!Number.isFinite(options.cashUsd) || options.cashUsd < 0) throw Error('Opening cash must be finite and nonnegative');
   if (!options.markets.length || new Set(options.markets.map(m => m.id)).size !== options.markets.length) throw Error('Specify unique markets');
   if (options.until !== undefined && !Number.isFinite(options.until)) throw Error('Invalid replay end time');
@@ -367,7 +372,15 @@ export function replayMaker(options: ReplayOptions) {
     for (const order of market.orders.values()) if (!order.closed && order.venue?.status === 'expired') reconcile(market, order, market.spec.endMs);
     notice(market, market.spec.endMs, { kind: 'marketClosed' });
   });
-  for (const input of options.inputs) {
+  function* scheduleInputs() {
+    yield* options.inputs;
+    for (const feed of feeds) {
+      if (feed.fromMs > until) break;
+      run(feed.fromMs,false);
+      yield* feed.load();
+    }
+  }
+  for (const input of scheduleInputs()) {
     if (input.at > until) continue;
     const market = markets.get(input.market);
     if (!market) throw Error('Missing market specification: ' + input.market);

@@ -1,7 +1,7 @@
 type Task = { at: number; phase: number; seq: number; run: () => void };
 const compare = (left: Task, right: Task) => left.at - right.at || left.phase - right.phase || left.seq - right.seq;
 
-/** Sort the large immutable tape once. Only live deadlines enter the small priority queue. */
+/** Merge each new block with unprocessed tape events. Only live deadlines enter the small priority queue. */
 export function timeline() {
   let sequence = 0;
   const source: Task[] = [], deadlines: Task[] = [];
@@ -20,17 +20,19 @@ export function timeline() {
     }
     deadlines.splice(lo, 0, task);
   }
-  function run(until: number) {
+  function run(until: number, inclusive = true) {
     source.sort(compare);
     let i = 0;
     while (i < source.length || deadlines.length) {
       const input = source[i], due = deadlines.at(-1);
-      const useInput = input && (!due || compare(input, due) <= 0);
+      // A tape event wins a same-phase tie even if loaded after the deadline was scheduled.
+      const useInput = input && (!due || input.at < due.at || (input.at === due.at && input.phase <= due.phase));
       const next = useInput ? input : due!;
-      if (next.at > until) break;
+      if (next.at > until || (!inclusive && next.at === until)) break;
       if (useInput) i++; else deadlines.pop();
       next.run();
     }
+    source.splice(0,i);
   }
   return { stage, later, run };
 }

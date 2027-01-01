@@ -14,7 +14,7 @@ export type { Activity, ActivityOptions } from './activity.mts';
 export { alignDispatches, fitCongestion } from './calibration.mts';
 export type { AlignedDispatch, DispatchMeasurement } from './calibration.mts';
 export { parseTape } from './tape.mts';
-export type { ReplayTape } from './tape.mts';
+export type { MarketFeed, ReplayTape } from './tape.mts';
 export { decodePublicFrame } from './publicFeed.mts';
 export { engineVersion, runBacktest } from './backtest.mts';
 export type { BacktestOptions, BacktestReport, ScenarioReport } from './backtest.mts';

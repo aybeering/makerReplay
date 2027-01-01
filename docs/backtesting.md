@@ -21,6 +21,26 @@ In code, call `runBacktest(tape, options)`. Its options accept the fields from t
 
 A scenario runs one portfolio, sharing capital across all markets in timestamp order. Use a globally unique ID per order or position operation. A cancel refers to the original ID. All times are **milliseconds**, prices are dollars per native share and balance quantities are recorded in millionths. Use one time origin across the recording, including pre-open events.
 
+### Long recordings
+
+A local reader or API call can return a tape with `marketFeeds`. Each entry describes one market and a synchronous function that loads its public data. Keep the small calendar, commands, signals, cash transfers and outcomes in `inputs`. Never supply both inline depth and a loader for the same market.
+
+```ts
+const tape = {
+  version: 1, cashUsd: 100, markets, inputs,
+  marketFeeds: files.map(f => ({
+    market: f.marketId,
+    fromMs: f.earliestTimestampMs,
+    load: () => JSON.parse(readFileSync(f.path, 'utf8'))
+  }))
+};
+const result = runBacktest(tape, { strategyFactory: createStrategy });
+```
+
+Here each file contains a JSON array of that market's `public`, `feed`, `rules` or `gap` rows. Supply a lower bound on **both** exchange and local time, including pre-open messages. A timestamp before the bound is an error. The runner processes prior events strictly before this bound, then loads the new stream and interleaves all outstanding work. Equal timestamps preserve the usual tape priority. Trades, pending notices, strategy state and the cash account continue across file boundaries. Scenarios reread each needed file and compare normalized event digests. A changed source aborts the comparison.
+
+Use a tight lower bound to limit how many files are active. Overlapping inputs, the per-market book state, distinct delay values, command history, curves and report still consume RAM. This is not a constant-memory report writer.
+
 ## Decisions and time
 
 A factory returns a synchronous callback. It receives a local event, a wallet accessor, known market rules and a book accessor. Keep state inside the factory and key per-market state by market ID. Return an array of `{ afterMs, action }` decisions or nothing. A `signal` input can represent a local timer or an observation you own. Supply only information that was actually available at that time. The engine cannot inspect what your module reads from globals, disk or signal payloads.
@@ -103,4 +123,4 @@ Settled drawdown uses the last economic event per resolved market, combining sim
 
 Latency percentiles use nearest rank and show the sample count. An empty series has null quantiles. Missing ACKs and unfinished events are not assigned zero delay. Order fill rate uses submitted orders, with local rejections reported separately. Gross maker and taker volumes describe execution roles. FIFO profit components describe inventory disposition. Neither alone measures the causal value of a signal.
 
-The tape and run digests cover normalized inputs, configuration, strategy identity and engine version. The CLI hashes the top-level strategy file. Pin its imports, external inputs and code revision separately. Processing is in memory. Size the recording to available RAM and avoid splitting overlapping markets that share one budget.
+The tape and run digests cover normalized inputs, configuration, strategy identity and engine version. The CLI hashes the top-level strategy file. Pin its imports, external inputs and code revision separately. JSON and journal inputs are read in memory. For larger archives see [long recordings](#long-recordings).

@@ -1,4 +1,4 @@
-import type { Audit, MakerInput } from './contracts.mts';
+import type { Audit } from './contracts.mts';
 import { micro, units } from './wallet.mts';
 
 export function distribution(values: number[]) {
@@ -12,30 +12,38 @@ export function distribution(values: number[]) {
 type Extreme = { at: number; market: string; id: string | null; value: number };
 /** Retain compact rank samples and a bounded list of attributable extremes. */
 export class Samples {
-  private values: number[] = [];
+  private counts = new Map<number,number>();
+  private n = 0;
+  private sum = 0;
   private largest: Extreme[] = [];
   add(value: number, at: number, market: string, id?: unknown) {
     if (!Number.isFinite(value) || value < 0) throw Error('Invalid observation for ' + market);
-    this.values.push(value);
+    this.n++; this.sum += value;
+    this.counts.set(value,(this.counts.get(value) ?? 0)+1);
     if (this.largest.length === 10 && value <= this.largest[9].value) return;
     this.largest.push({ value, at, market, id: typeof id === 'string' ? id : null });
     this.largest.sort((a,b) => b.value - a.value || a.at - b.at);
     if (this.largest.length > 10) this.largest.pop();
   }
   result() {
-    const summary = distribution(this.values);
-    return { ...summary, countAtOrAboveP99: this.values.filter(v => v >= summary.p99!).length,
-      tail: this.largest.filter(e => e.value >= summary.p99!) };
+    // Count identical delays once in memory, with exact nearest ranks even for large archives.
+    const {n,counts}=this;
+    const sorted=[...counts.keys()].sort((a,b)=>a-b);
+    const q=(p:number)=>{
+      let rank=Math.ceil(p*n);
+      for (const value of sorted) if ((rank-=counts.get(value)!)<=0) return value;
+      return null;
+    };
+    const p99=q(.99);
+    let countAtOrAboveP99=0;
+    if (p99!==null) for (const [value,count] of counts) if (value>=p99) countAtOrAboveP99+=count;
+    return { n, min:sorted[0] ?? null, p50:q(.5), p90:q(.9), p95:q(.95), p99,
+      max:sorted.at(-1) ?? null, mean:n ? this.sum/n : null, countAtOrAboveP99,
+      tail:this.largest.filter(e => e.value >= p99!) };
   }
 }
-export function feedDelays(inputs: readonly MakerInput[], cutoff: number) {
-  const feed = new Samples();
-  for (const e of inputs) if (e.kind === 'feed' && e.at <= cutoff && e.at >= e.event.timestamp)
-    feed.add(e.at - e.event.timestamp, e.at, e.market, e.event.assetId);
-  return feed.result();
-}
 
-export function executionSummary(audit: Audit[], cutoff: number, feed: ReturnType<typeof feedDelays>, pendingOrders: string[]) {
+export function executionSummary(audit: Audit[], cutoff: number, feed: ReturnType<Samples['result']>, pendingOrders: string[]) {
   const names = ['decisionToSend','orderEffect','orderAck','cancelWait','cancelEffect','cancelAck','bookAge',
     'firstFill','matchToNotice','noticeToMined','split','merge','resolutionToCredit'] as const;
   type Name = typeof names[number];
