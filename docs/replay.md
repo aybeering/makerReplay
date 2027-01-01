@@ -1,6 +1,8 @@
 # Replay format and assumptions
 
-[Back to the example](../README.md) · [Complete example input](../examples/elevenShares.json) · [TypeScript contracts](../src/replay.mts)
+[Back to the example](../README.md) · [Complete example input](../examples/elevenShares.json) · [TypeScript contracts](../src/contracts.mts) · [Full backtest](backtesting.md)
+
+This guide covers the shared tape and the low-level replay defaults. For measured portfolio ranges, automatic operation models and reports, use [the backtest runner](backtesting.md).
 
 ## Tape version 1
 
@@ -10,14 +12,15 @@ Each input has a `market` ID and local receive time `at` in milliseconds. Relati
 
 | Input kind | What it supplies |
 | --- | --- |
+| `public` | A raw public WebSocket `frame` as a string, object or array. The parser expands it using `market` and local `at`. See [the frame example](../examples/publicFrames.json). |
 | `feed` | A native outcome's `book` snapshot, absolute `price_change`, `best_bid_ask` update, or `last_trade_price` print. The event also carries `assetId` and exchange `timestamp`. |
-| `command` | A `place`, `cancel`, `split` or `merge` action. Places carry a globally unique ID, leg, side, price and size. A cancel references the original order ID. |
+| `command` | A `place`, `take`, `cancel`, `split` or `merge` action. Places carry a globally unique ID, leg, side, price and size. A cancel references the original order ID. |
 | `signal` | A caller-defined payload delivered to a callback at the received time. |
 | `rules`, `gap`, `outcome` | A rule update, an observed break in coverage, or an observed resolution. The winning leg is 0 or 1. |
 | `chainReceipt` | Operation ID, receipt ID, success flag and a fee. Successful split/merge receipts include the signed cash delta and both token deltas. |
 | `payout`, `rebate` | A separately identified cash receipt. Replaying the same receipt does not credit it twice. |
 
-Two initial native book snapshots establish visible depth. The engine consumes quantity from matching prints, including partial fills. Provide an exchange execution ID when available. Otherwise, the model normalizes the transaction hash, side, price and size across both outcomes to identify duplicates. Ambiguity that affects a working order is flagged. Market-specific limits, fees on receipts, cash balances and orders come from the caller. Maker fill accounting in this model assumes zero trading fees.
+Two initial native book snapshots establish visible depth. The engine consumes quantity from matching prints, including partial fills. Provide an exchange execution ID when available. Otherwise, the model normalizes the transaction hash, side, price and size across both outcomes to identify duplicates. Ambiguity that affects a working order is flagged. Market-specific limits, fees on receipts, cash balances and orders come from the caller. Maker fill accounting in this model assumes zero trading fees. An order that can take requires an explicit market `takerFeeRate`. See [order behavior](backtesting.md#order-behavior).
 
 ## Queue depth and clocks
 
@@ -43,4 +46,4 @@ For optional activity-based sampling, supply `activity.options` with your own `b
 
 ## Local callbacks
 
-The `MakerStrategy` callback receives an observation, a function returning the current observable wallet, and known market rules. Return zero or more `{ afterMs, action }` decisions. Public prints, private fill notices and available shares are distinct events. Use either a callback or recorded commands in one run. The CLI's optional `--policy` flag executes the local module you specify. When passing existing cash or chain receipts alongside that callback, use `--use-receipts` only for receipts belonging to those decisions.
+The `MakerStrategy` callback receives an observation, a function returning the current observable wallet, known market rules and a local book accessor. Return zero or more `{ afterMs, action }` decisions. Public prints, private fill notices and available shares are distinct events. Use either a callback or recorded commands in one run. The legacy `maker-replay` command's optional `--policy` flag executes the local module you specify. When passing existing cash or chain receipts alongside that callback, use `--use-receipts` only for receipts belonging to those decisions.

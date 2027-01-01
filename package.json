@@ -33,6 +33,7 @@
     "scripts/check-package.mjs",
     "tsconfig.json",
     "tsconfig.check.json",
+    "CONTRIBUTING.md",
     "README.zh-CN.md"
   ],
   "scripts": {
