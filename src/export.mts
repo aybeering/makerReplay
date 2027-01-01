@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { closeSync, mkdirSync, openSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import type { Audit } from './contracts.mts';
 import type { BacktestReport, ScenarioReport } from './backtest.mts';
 import { renderReport } from './ui/report.mts';
 import { micro, units } from './wallet.mts';
@@ -19,13 +20,18 @@ function* fills({ name, audit }: ScenarioReport) {
     r.price,r.size,r.valueUsd,r.feeUsd,r.evidence,r.available);
 }
 function* orders({ name, commands, audit }: ScenarioReport) {
-  const arrivals = new Map<string,string>(), totals = new Map<string,{qty:number;usd:number;fees:number}>();
+  const intent = new Map<string,Audit>(), arrivals = new Map<string,Audit>();
+  const cancelQueues = new Map<string,Audit[]>(), cancelReplies = new Map<string,Audit>();
+  const pending = new Map<string,Audit>();
+  const totals = new Map<string,{qty:number;usd:number;fees:number}>();
   for (const r of audit) {
     const id = String(r.id);
-    if (r.kind === 'arrival') arrivals.set(id,String(r.status));
-    if (r.kind === 'localReject') arrivals.set(id,String(r.reason));
-    if (r.kind === 'chainResult') arrivals.set(id,r.success ? 'success' : 'failed');
-    if (r.kind === 'cancelResult') arrivals.set('cancel/'+id,String(r.status));
+    if (r.kind === 'placeIntent' || r.kind === 'chainRequested') intent.set(id,r);
+    if (['arrival','localReject','chainResult'].includes(r.kind)) arrivals.set(id,r);
+    if (r.kind === 'cancelIntent' || r.kind === 'cancelAwaitingOrderId') {
+      const queue=cancelQueues.get(id) ?? []; queue.push(r); cancelQueues.set(id,queue); pending.set(id,r);
+    }
+    if (r.kind === 'cancelResult' && pending.has(id)) cancelReplies.set(JSON.stringify([id,pending.get(id)!.at]),r);
     if (r.kind === 'match') {
       const t = totals.get(id) ?? {qty:0,usd:0,fees:0};
       t.qty += micro(Number(r.size)); t.usd += micro(Number(r.valueUsd)); t.fees += micro(Number(r.feeUsd));
@@ -36,9 +42,16 @@ function* orders({ name, commands, audit }: ScenarioReport) {
     if (input.kind !== 'command') continue;
     const a = input.action, order = a.kind === 'place' || a.kind === 'take' ? a : null;
     const t = order ? totals.get(a.id) : undefined;
-    yield csv(name,input.market,input.at,a.id,a.kind,order?.leg,order?.side,order?.price,
-      a.kind === 'cancel' ? null : a.size,a.kind === 'take' ? a.amountUsd : null,
-      arrivals.get((a.kind==='cancel'?'cancel/':'')+a.id) ?? 'pending',
+    const request = a.kind==='cancel' ? cancelQueues.get(a.id)?.shift() : intent.get(a.id);
+    const response = a.kind==='cancel' ? cancelReplies.get(JSON.stringify([a.id,request?.at])) : arrivals.get(a.id);
+    const status = response?.kind==='chainResult' ? (response.success?'success':'failed') :
+      response?.status ?? response?.reason ?? (request?.timingSource==='closedBeforeDispatch'?'closedBeforeDispatch':'pending');
+    const sent = a.kind==='cancel' ? request?.sentAt : request?.at;
+    const tif = a.kind==='take' ? a.timeInForce : a.kind==='place' ? (a.expirationMs!==undefined?'GTD':'GTC') : null;
+    yield csv(name,input.market,input.at,sent,request?.effectiveAt,request?.ackAt,request?.timingSource,a.id,a.kind,
+      order?.leg,order?.side,order?.price,a.kind === 'cancel' ? null : a.size,a.kind === 'take' ? a.amountUsd : null,
+      tif,a.kind==='place'?(a.postOnly ?? true):null,a.kind==='place'?a.expirationMs:null,
+      status,response?.ahead,response?.ageMs,
       units(t?.qty ?? 0),units(t?.usd ?? 0),t ? t.usd/t.qty : null,units(t?.fees ?? 0));
   }
 }
@@ -96,7 +109,7 @@ export function writeBacktestReport(report: BacktestReport, directory?: string) 
   const summary = { ...report, paths: report.paths.map(({audit:_,...p})=>p) };
   save('summary.json',[JSON.stringify(summary)+'\n']);
   save('audit.ndjson',combine(report,'',audit));
-  save('orders.csv',combine(report,'scenario,market,sentMs,id,kind,leg,side,limit,size,amountUsd,initialStatus,filledShares,volumeUsd,vwap,tradeFeesUsd',orders));
+  save('orders.csv',combine(report,'scenario,market,requestedMs,sentMs,effectiveMs,ackMs,timingSource,id,kind,leg,side,limit,size,amountUsd,timeInForce,postOnly,expirationMs,initialStatus,aheadShares,bookAgeMs,filledShares,volumeUsd,vwap,tradeFeesUsd',orders));
   save('fills.csv',combine(report,'scenario,market,id,liquidity,leg,side,matchMs,noticeMs,minedMs,price,shares,volumeUsd,feeUsd,evidence,availableAtLevel',fills));
   save('markets.csv',combine(report,'scenario,market,openMs,endMs,finalizedMs,winner,netUsd,netIf0,netIf1,sales,merges,pairs,directional,fees,rebates,fills,makerShares,takerShares,volumeUsd,worstOpenPnlUsd,peakDirectionalShares,issues',markets));
   save('equity.csv',combine(report,'scenario,curve,atMs,market,pnlUsd,drawdownUsd',equity));

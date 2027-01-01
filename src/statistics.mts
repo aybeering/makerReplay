@@ -35,14 +35,15 @@ export function feedDelays(inputs: readonly MakerInput[], cutoff: number) {
   return feed.result();
 }
 
-export function executionSummary(audit: Audit[], cutoff: number, feed: ReturnType<typeof feedDelays>) {
+export function executionSummary(audit: Audit[], cutoff: number, feed: ReturnType<typeof feedDelays>, pendingOrders: string[]) {
   const names = ['decisionToSend','orderEffect','orderAck','cancelWait','cancelEffect','cancelAck','bookAge',
     'firstFill','matchToNotice','noticeToMined','split','merge','resolutionToCredit'] as const;
   type Name = typeof names[number];
   const series = new Map(names.map(name => [name, new Samples()]));
   const count = { attempted: 0, submitted: 0, resting: 0, filled: 0, partial: 0, unfilled: 0,
     makerFills: 0, takerFills: 0, cancels: 0, cancelled: 0, cancelRaceFills: 0, skippedCancels: 0,
-    splits: 0, merges: 0, failedOperations: 0, missingAcks: 0, pendingAcks: 0, localRejects: 0, venueRejects: 0 };
+    splits: 0, merges: 0, failedOperations: 0, missingAcks: 0, missingOrderAcks: 0, missingCancelAcks: 0,
+    pendingAcks: 0, pendingOrders: pendingOrders.length, localRejects: 0, venueRejects: 0 };
   const status = new Map<string,number>(), rejection = (s: string) => status.set(s,(status.get(s) ?? 0)+1);
   const orders = new Map<string, { sent: number; target: number; byValue: boolean; done: number }>();
   const operations = new Map<string, Audit>(), outcomes = new Map<string, number>(), cancels = new Map<string, number>();
@@ -72,7 +73,7 @@ export function executionSummary(audit: Audit[], cutoff: number, feed: ReturnTyp
       }
       add(cancel ? 'cancelEffect' : 'orderEffect', sent, row.effectiveAt);
       add(cancel ? 'cancelAck' : 'orderAck', sent, row.ackAt);
-      if (row.ackAt === null) count.missingAcks++;
+      if (row.ackAt === null) { count.missingAcks++; if (cancel) count.missingCancelAcks++; else count.missingOrderAcks++; }
       else if (Number(row.ackAt) > cutoff) count.pendingAcks++;
     } else if (kind === 'arrival') {
       if (row.ageMs != null) series.get('bookAge')!.add(Number(row.ageMs), at, market, id);
@@ -117,12 +118,14 @@ export function executionSummary(audit: Audit[], cutoff: number, feed: ReturnTyp
     } else if (kind === 'resolution') outcomes.set(market,at);
     else if (kind === 'credit' && row.source === 'payout') add('resolutionToCredit',outcomes.get(market)!,at);
   }
-  for (const {done,target} of orders.values()) {
+  const pending = new Set(pendingOrders);
+  for (const [id,{done,target}] of orders) {
+    if (pending.has(id)) continue;
     if (!done) count.unfilled++; else if (done === target) count.filled++; else count.partial++;
   }
   const sampled = Object.fromEntries(names.map(n => [n,series.get(n)!.result()])) as Record<Name,ReturnType<Samples['result']>>;
   return { perMarket, latencyMs: { feed, ...sampled }, execution: { ...count,
-    anyFillRate: count.submitted ? (count.filled + count.partial) / count.submitted : null,
+    anyFillRate: count.submitted && !pending.size ? (count.filled + count.partial) / count.submitted : null,
     reasons: Object.fromEntries(status), makerShares: units(maker), takerShares: units(taker),
     makerVolumeUsd: units(makerVolume), takerVolumeUsd: units(takerVolume), takerFeesUsd: units(takerFees),
     splitPairs: units(split), mergedPairs: units(merged), queueAheadShares: queue.result(),

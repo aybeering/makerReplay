@@ -45,7 +45,11 @@ export function drawCurve(host: HTMLElement, points: Point[], start: number, end
   label(left-9,bottom+4,worst?'−'+fmt(worst):'0');
   label(left,lower-9,text('Drawdown · USD','回撤 · 美元'),'start');
   const clock = (t:number) => {
-    if (start > 1e11) return new Date(t).toISOString().slice(5,(end-start>86400000?10:16)).replace('T',' ');
+    if (start > 1e11 && end < 8.64e15) {
+      const iso=new Date(t).toISOString(), span=end-start;
+      return span>7*86400000 ? iso.slice(5,10) : span>86400000 ? iso.slice(5,16).replace('T',' ')
+        : span>=360000 ? iso.slice(11,16) : span>6000 ? iso.slice(11,19) : iso.slice(14,23);
+    }
     const relative = t-start;
     return relative < 1000 ? fmt(relative)+' ms' : relative < 60000 ? fmt(relative/1000)+' s' : fmt(relative/60000)+' m';
   };
@@ -84,8 +88,9 @@ export function drawCurve(host: HTMLElement, points: Point[], start: number, end
     const p = rows[selectedIndex], xValue = String(x(p.at));
     cursor.setAttribute('x1',xValue); cursor.setAttribute('x2',xValue);
     dot.setAttribute('cx',xValue); dot.setAttribute('cy',String(y(p.pnlUsd)));
-    output.textContent = [p.market,clock(p.at),text('P&L','损益')+' $'+p.pnlUsd,
-      text('Drawdown','回撤')+' $'+p.drawdownUsd].join('   ·   ');
+    const dollars = (v:number) => (v < 0 ? '−' : '')+'$'+Math.abs(v);
+    output.textContent = [p.market,clock(p.at)+(start>1e11?' UTC':''),text('P&L ','损益 ')+dollars(p.pnlUsd),
+      text('Drawdown ','回撤 ')+dollars(p.drawdownUsd)].join('   ·   ');
     svg.setAttribute('aria-valuenow',String(selectedIndex));
     svg.setAttribute('aria-valuetext',output.textContent);
   }

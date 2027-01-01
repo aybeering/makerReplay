@@ -134,3 +134,16 @@ test('recorded timing overrides modeled delays. Seeded samples and the report re
   assert.equal(path.latencyMs.orderAck.max,500);
   assert.equal(path.netUsd,1.2);
 });
+
+test('an unknown acknowledgement is neither an empty fill nor a zero latency observation',()=>{
+  const unanswered = {...cmd(2,o.maker('unknown',0,'BUY',.4,2)),timing:{ackAt:null}} as MakerInput;
+  const r = runBacktest(tape([...book(),unanswered,outcome()]),exact).paths[0];
+  assert.equal(r.execution.pendingOrders,1);
+  assert.equal(r.execution.unfilled,0);
+  assert.equal(r.execution.anyFillRate,null);
+  assert.equal(r.latencyMs.orderAck.n,0);
+  assert.equal(r.latencyMs.orderAck.p99,null);
+  assert.deepEqual(r.wallet.pendingOrders,['unknown']);
+  assert.equal(r.wallet.reservedUsd,.8);
+  assert.equal(r.netUsd,null);
+});

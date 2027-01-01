@@ -70,7 +70,7 @@ export function runBacktest(value: unknown, options: BacktestOptions = {}) {
       operations:operations === 'model' ? {splitMs:s.splitMs,splitFeeUsd:s.splitFeeUsd,mergeFeeUsd:s.mergeFeeUsd} : undefined,
       redemptionMs:redemption === 'model' ? s.redemptionMs : undefined,
     });
-    const { perMarket, execution, latencyMs } = executionSummary(replay.audit, cutoff, sharedFeed);
+    const { perMarket, execution, latencyMs } = executionSummary(replay.audit, cutoff, sharedFeed, replay.pendingOrders);
     const risk = riskReport(replay,cashUsd,markets,options.until);
     const rows = risk.markets.map((m,i) => ({...m, openMs:markets[i].openMs, endMs:markets[i].endMs,
       ...perMarket.get(m.market) ?? {fills:0,makerShares:0,takerShares:0,volumeUsd:0} }));
@@ -85,7 +85,7 @@ export function runBacktest(value: unknown, options: BacktestOptions = {}) {
       attribution:net === null ? null : { sellsUsd:sum('sellPnl'), mergesUsd:sum('mergePnl'),
         heldPairsUsd:sum('heldPairPnl'), directionalUsd:sum('settlementDirectionalPnl'), costsUsd:sum('fees') },
       wallet:{cashUsd:replay.cashUsd,availableUsd:replay.availableUsd,reservedUsd:replay.reservedUsd,
-        pendingSaleUsd:replay.pendingSaleUsd,pendingChain:replay.pendingChain,payoutDueUsd:sum('payoutDue')},
+        pendingSaleUsd:replay.pendingSaleUsd,pendingChain:replay.pendingChain,pendingOrders:replay.pendingOrders,payoutDueUsd:sum('payoutDue')},
       markets:rows, affectedMarkets:rows.filter(m=>m.issues.length).length, tradedMarkets:perMarket.size,
       execution, latencyMs, risk:risk.risk, audit:replay.audit, commands:replay.commands,
     };

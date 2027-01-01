@@ -78,7 +78,7 @@ export function mount(report: BacktestReport, draw: typeof drawCurve) {
     const intro = el('div');
     const label = el('div',text('Net P&L across execution paths','各执行情景净损益'),'eyebrow');
     label.append(el('span',synthetic?text('Synthetic demo','合成演示'):text('Offline replay','离线回放'),'tag'));
-    const headline = range ? money(range.worst.netUsd)+' – '+money(range.best.netUsd) :
+    const headline = range ? money(range.worst.netUsd)+text(' to ',' 至 ')+money(range.best.netUsd) :
       paths.length===1 && path.netUsd!==null ? money(path.netUsd) : text('Range withheld','区间未出具');
     intro.append(label,el('h1',headline),el('p',range?
       text('Low · ','最低 · ')+range.worst.name+'     /     '+text('High · ','最高 · ')+range.best.name+'     /     '+
@@ -110,9 +110,10 @@ export function mount(report: BacktestReport, draw: typeof drawCurve) {
       metric(text('Max drawdown','最大回撤'),money(settled?.maxDrawdownUsd ?? null),
         pct(settled?.maxDrawdownPct ?? null)+text(' of peak equity',' 峰值回撤')),
       metric(text('Filled orders','有成交订单'),(e.filled+e.partial)+' / '+e.submitted,
-        e.partial+text(' partial · ',' 部分成交 · ')+e.unfilled+text(' empty',' 零成交')),
+        e.partial+text(' partial · ',' 部分成交 · ')+e.unfilled+text(' empty',' 零成交')+
+          (e.pendingOrders?' · '+e.pendingOrders+text(' pending',' 未决'):'')),
       metric(text('Order ACK · p99','下单回执 · p99'),duration(times.orderAck.p99),
-        'n = '+times.orderAck.n+' · '+e.missingAcks+text(' missing',' 无回执'))));
+        'n = '+times.orderAck.n+' · '+e.missingOrderAcks+text(' missing',' 无回执'))));
     const selector=group('controls');
     const realized=btn(text('Settled P&L','结算损益'),()=>{floor=false;refresh('settled');},'',!floorMode);
     realized.disabled=!settled; realized.id='settled';

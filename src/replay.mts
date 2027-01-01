@@ -26,12 +26,12 @@ function knownRules({id,tokens,openMs,endMs,tickSize,minSize,quoteFromMs,slug,ta
   return Object.freeze({id,openMs,endMs,tickSize,minSize,quoteFromMs,slug,takerFeeRate,takerFeeExponent,minBuyUsd,
     tokens:Object.freeze([...tokens] as [string,string])});
 }
-function requestTimes(sent: number, sampled: RequestDelay, observed?: MakerRequestEvidence) {
+function requestTimes(sent: number, sampled: RequestDelay, source: string, observed?: MakerRequestEvidence) {
   if (observed?.ackAt === null) return { effectiveAt: Infinity, ackAt: Infinity, audit: { effectiveAt: null, ackAt: null, timingSource: 'unanswered' } };
   const effectiveAt = observed ? observed.effectiveAt ?? observed.ackAt : sent + sampled.effectiveMs;
   const ackAt = observed ? observed.ackAt : sent + sampled.ackMs;
   if (!(effectiveAt >= sent && ackAt >= effectiveAt && Number.isFinite(ackAt))) throw Error('Venue effect must fall between dispatch and acknowledgement');
-  const timingSource = observed ? (observed.effectiveAt === undefined ? 'recordedAckBound' : 'recordedVenueTime') : 'sampled';
+  const timingSource = observed ? (observed.effectiveAt === undefined ? 'recordedAckBound' : 'recordedVenueTime') : source === 'fixed' ? 'fixed' : 'sampled';
   return { effectiveAt, ackAt, audit: { effectiveAt, ackAt, timingSource, ...(!observed && sampled.draw && { draw: sampled.draw }) } };
 }
 
@@ -241,7 +241,7 @@ export function replayMaker(options: ReplayOptions) {
       const send = () => {
         if (!timing && order.closed) { intent.timingSource = 'closedBeforeDispatch'; return; }
         const sample = latency.cancel?.(order.index, dispatch(sentAt)) ?? order.delays.cancel;
-        const { effectiveAt, ackAt, audit: times } = requestTimes(sentAt, sample, timing);
+        const { effectiveAt, ackAt, audit: times } = requestTimes(sentAt, sample, latency.source, timing);
         Object.assign(intent, { sentAt, ...times });
         if (!Number.isFinite(ackAt)) { market.issues.add('unconfirmedCancellation'); return; }
         const rejected = timing?.ackAt != null && timing.rejected;
@@ -305,7 +305,7 @@ export function replayMaker(options: ReplayOptions) {
       ? buyReserve(immediate, market.spec.takerFeeRate!, market.spec.takerFeeExponent) : notional(action.price, qty);
     if (!wallet.lock(market.pos, action.side, action.leg, qty, reserved)) { reject(action.side === 'BUY' ? 'cash' : 'shares'); return; }
     const index = orderIndex++, delays = latency.order(index, dispatch(at));
-    const { effectiveAt, ackAt, audit: times } = requestTimes(at, delays.place, timing);
+    const { effectiveAt, ackAt, audit: times } = requestTimes(at, delays.place, latency.source, timing);
     const order: Order = { post: action, delays, ackAt, index, lastReportAt: at, noticedQty: 0, matchedQty: 0, aggressiveQty: 0, aggressiveCost: 0, reserved, cancelSent: false, closed: false };
     market.orders.set(id, order);
     recorded(market, at, 'placeIntent', { ...action, route: action.kind, reservedUsd: units(reserved), ...times });
@@ -481,9 +481,10 @@ export function replayMaker(options: ReplayOptions) {
     const draw = row.draw as RequestDelay['draw'];
     if (draw) latencyPools[draw.pool] = (latencyPools[draw.pool] ?? 0) + 1;
   }
+  const pendingOrders = [...markets.values()].flatMap(m => [...m.orders.values()].filter(o=>!o.closed).map(o=>o.post.id));
   return {
     latencySource: latency.source, latencySeed: latency.seed, latencyPools, cashUsd: units(wallet.cash), availableUsd: units(wallet.cash - wallet.reservedCash),
-    reservedUsd: units(wallet.reservedCash), pendingSaleUsd: units(wallet.pendingSale), pendingChain: [...chain.keys()],
+    reservedUsd: units(wallet.reservedCash), pendingSaleUsd: units(wallet.pendingSale), pendingChain: [...chain.keys()],pendingOrders,
     markets: results, scoredNetExRebate: scored ? units(results.reduce((s, market) => s + micro(market.scoredNetExRebate!), 0)) : null,
     audit, commands,
   };
