@@ -12,3 +12,6 @@ local/
 *.ndjson
 audit.json
 market.json
+
+# Generated backtest reports
+reports/

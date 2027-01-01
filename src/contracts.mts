@@ -52,7 +52,7 @@ export type MakerStrategy = (event: MakerObservation, wallet: () => ReturnType<R
 /** Common constructors for callbacks. Prices always refer to the requested native token. */
 export const orders = {
   maker: (id: string, leg: Leg, side: Side, price: number, size: number, expirationMs?: number): PassiveOrder =>
-    ({ kind: 'place', id, leg, side, price, size, expirationMs }),
+    ({ kind: 'place', id, leg, side, price, size, ...(expirationMs === undefined ? {} : { expirationMs }) }),
   taker: (id: string, leg: Leg, side: Side, price: number, size: number, timeInForce: 'FAK' | 'FOK' = 'FAK'): ImmediateOrder =>
     ({ kind: 'take', id, leg, side, price, size, timeInForce }),
   buyUsd: (id: string, leg: Leg, price: number, amountUsd: number, timeInForce: 'FAK' | 'FOK' = 'FAK'): ImmediateOrder =>

@@ -20,3 +20,6 @@ export { engineVersion, runBacktest } from './backtest.mts';
 export type { BacktestOptions, BacktestReport, ScenarioReport } from './backtest.mts';
 export { defaultScenarios } from './scenarios.mts';
 export type { Scenario } from './scenarios.mts';
+export { renderReport } from './ui/report.mts';
+export { writeBacktestReport } from './export.mts';
+export { demoTape } from './demo.mts';

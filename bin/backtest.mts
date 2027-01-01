@@ -1,0 +1,59 @@
+#!/usr/bin/env node
+import { createHash } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
+import { runBacktest, readMakerJournal, writeBacktestReport } from '../src/index.mts';
+import type { BacktestOptions } from '../src/index.mts';
+import { demoTape } from '../src/demo.mts';
+import { checkKeys } from '../src/scenarios.mts';
+
+const help = `Usage: maker-backtest [demo | TAPE.json | JOURNAL.ndjson] [options]
+  --out DIR        Create a new directory. Default reports/<run-id> with a unique suffix.
+  --config FILE    JSON with scenarios, operations, redemption, tickPolicy or until
+  --strategy FILE  Trusted local module exporting a default strategy factory
+  --use-receipts   Attribute captured cash and operation receipts to this strategy
+  --journal        Read a recorded public-market journal
+  --save-demo FILE Write the synthetic input tape to a new JSON file
+  --help           Print this help
+No arguments run the offline demo. Exit codes: 0 complete, 1 error, 2 incomplete evidence.`;
+
+async function main() {
+  const { values:v,positionals }=parseArgs({allowPositionals:true,options:{
+    out:{type:'string'},config:{type:'string'},strategy:{type:'string'},journal:{type:'boolean'},
+    'use-receipts':{type:'boolean'},'save-demo':{type:'string'},help:{type:'boolean'},
+  }});
+  if (v.help) return console.log(help);
+  if (positionals.length>1) throw Error(help);
+  const input=positionals[0] ?? 'demo', demo=input==='demo';
+  if (demo && (v.journal || v.strategy)) throw Error('Use a command-free recording with --strategy, or run demo alone');
+  if (!demo && v['save-demo']) throw Error('--save-demo requires demo');
+  const read=(file:string) => JSON.parse(readFileSync(file,'utf8'));
+  const options:BacktestOptions=v.config ? read(v.config) : {};
+  checkKeys(options,['scenarios','operations','redemption','tickPolicy','until'],'configuration');
+  const journal=v.journal ? readMakerJournal(input) : undefined;
+  const tape=demo ? demoTape() : journal ?
+    {version:1,cashUsd:journal.account.cashUsd,markets:journal.markets,inputs:journal.inputs} : read(input);
+  if (v['save-demo']) writeFileSync(v['save-demo'],JSON.stringify(tape,null,2)+'\n',{flag:'wx'});
+  if (demo) options.strategyId='synthetic-demo';
+  if (v.strategy) {
+    options.strategyId=createHash('sha256').update(readFileSync(v.strategy)).digest('hex');
+    options.strategyFactory=(await import(pathToFileURL(resolve(v.strategy)).href)).default;
+    if (typeof options.strategyFactory!=='function') throw Error('Expected a default strategy factory');
+    options.useRecordedReceipts=!!v['use-receipts'];
+  }
+  const report=runBacktest(tape,options);
+  const profile=journal?.account.profile;
+  if(profile && report.paths.some(p=>p.settings.latencySource!==profile)) throw Error('Supply the matching journal latency profile');
+  const dir=writeBacktestReport(report,v.out);
+  console.table(report.paths.map(p=>({scenario:p.name,status:p.status,netUsd:p.netUsd,maxDrawdownUsd:p.risk.settled?.maxDrawdownUsd ?? null,
+    fills:p.execution.makerFills+p.execution.takerFills,markets:p.tradedMarkets,feesUsd:p.feesUsd,p99AckMs:p.latencyMs.orderAck.p99,flagged:p.affectedMarkets})));
+  if (report.range) console.log('Net P&L across paths (USD, excluding rebates)',report.range.worst.netUsd,'to',report.range.best.netUsd);
+  if (report.paths.some(p=>p.status==='incomplete')) {
+    console.warn('Incomplete evidence. Review the issues in markets.csv. No range issued.');
+    process.exitCode=2;
+  }
+  console.log('Offline report',join(dir,'report.html'));
+}
+main().catch(e=>{console.error(e.message);process.exitCode=1;});
