@@ -19,6 +19,7 @@ export const initialProfile: QueueProfile = { aheadFraction: 1, joinAheadFractio
 const ticks = (price: number | string) => Math.round(Number(price) * 10_000);
 const opposite = (side: Side): Side => side === 'BUY' ? 'SELL' : 'BUY';
 const epsilon = 1e-9;
+const shares = (n: number) => Math.round(n * 1e6) / 1e6;
 
 export interface BookSnapshot {
   sequence: number;
@@ -55,19 +56,19 @@ class PriceQueue {
 
   join(order: Ticket, fraction: number) {
     const earlier = this.orders.at(-1);
-    order.externalAhead = Math.max(this.shown * fraction, earlier?.externalAhead ?? 0);
-    order.flowAhead = order.externalAhead + (earlier ? earlier.flowAhead - earlier.externalAhead : 0);
+    order.externalAhead = shares(Math.max(this.shown * fraction, earlier?.externalAhead ?? 0));
+    order.flowAhead = shares(order.externalAhead + (earlier ? earlier.flowAhead - earlier.externalAhead : 0));
     if (this.known) order.queueAheadAtArrival = order.externalAhead + this.orders.reduce((sum, o) => sum + o.size - o.filled, 0);
     this.orders.push(order);
   }
 
   resize(size: number, profile: QueueProfile) {
     for (const order of this.orders) {
-      const next = this.known ? this.estimate(order.externalAhead, size, profile.joinAheadFraction) : size * profile.aheadFraction;
+      const next = shares(this.known ? this.estimate(order.externalAhead, size, profile.joinAheadFraction) : size * profile.aheadFraction);
       const change = next - order.externalAhead;
       // Public depth can disappear before its trade prints. Only the fitted cancellation
       // fraction advances executable priority; the rest must be paid by a subsequent print.
-      order.flowAhead += change >= 0 ? change : change * (profile.cancelCreditFraction ?? 0);
+      order.flowAhead = shares(order.flowAhead + (change >= 0 ? change : change * (profile.cancelCreditFraction ?? 0)));
       order.externalAhead = next;
     }
     this.known = true;
@@ -86,9 +87,9 @@ class PriceQueue {
       const consumed = Math.min(gap, budget);
       externalSpent += consumed;
       budget -= consumed;
-      order.flowAhead = gap - consumed;
+      order.flowAhead = shares(gap - consumed);
       order.externalAhead = Math.min(order.externalAhead, order.flowAhead);
-      const size = Math.min(budget, order.size - order.filled);
+      const size = shares(Math.min(budget, order.size - order.filled));
       if (size > epsilon) {
         fill(order, size);
         budget -= size;
@@ -347,7 +348,7 @@ export class MakerQueue {
     if (!level.known || !(size > 0)) return;
     // A public execution reports shares at this price. A sweep arrives as separate price-level prints.
     level.consume(size, (order, quantity) => {
-      order.filled += quantity;
+      order.filled = shares(order.filled + quantity);
       if (order.size - order.filled < epsilon) order.status = 'filled';
       this.fills.push({ orderId: order.id, timestamp, price: order.price, size: quantity });
     });

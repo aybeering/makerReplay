@@ -47,6 +47,10 @@ export class BinaryBook {
     this.tokens = tokens; this.queue = new MakerQueue(tokens, profile); this.overlap = overlap;
   }
   get ready() { return this.native.every(b => b.seen); }
+  get crossed() {
+    const bid = this.best('BUY'), ask = this.best('SELL');
+    return bid !== null && ask !== null && bid >= ask;
+  }
   age(at: number) {
     return this.ready ? at - Math.min(...this.native.map(b => b.depthAt!)) : null;
   }

@@ -1,6 +1,6 @@
 import { initialProfile } from './makerQueue.mts';
 import type { Ticket } from './makerQueue.mts';
-import { checkInput } from './tape.mts';
+import { checkInput } from './validation.mts';
 import { buyReserve, sweep } from './taker.mts';
 import type { Execution } from './taker.mts';
 import { timeline } from './clock.mts';
@@ -21,6 +21,10 @@ type Order = { post: Post; delays: ReturnType<MakerLatency['order']>; ackAt: num
   reserved: number; cancelSent: boolean; closed: boolean };
 type Op = { action: Extract<MakerAction, {kind: 'split' | 'merge'}>; market: string; reservedFee: number };
 const validQty = (v: number) => Number.isFinite(v) && v > 0 && quantized(v, 1e6);
+function knownRules({id,tokens,openMs,endMs,tickSize,minSize,quoteFromMs,slug,takerFeeRate,minBuyUsd}: MakerMarket) {
+  return Object.freeze({id,openMs,endMs,tickSize,minSize,quoteFromMs,slug,takerFeeRate,minBuyUsd,
+    tokens:Object.freeze([...tokens] as [string,string])});
+}
 function requestTimes(sent: number, sampled: RequestDelay, observed?: MakerRequestEvidence) {
   if (observed?.ackAt === null) return { effectiveAt: Infinity, ackAt: Infinity, audit: { effectiveAt: null, ackAt: null, timingSource: 'unanswered' } };
   const effectiveAt = observed ? observed.effectiveAt ?? observed.ackAt : sent + sampled.effectiveMs;
@@ -71,7 +75,7 @@ export function replayMaker(options: ReplayOptions) {
     local: options.strategy ? new BinaryBook(spec.tokens, true) : undefined,
     localTimes: new Map<string, number>(), ruleAt: -Infinity, redeemable: false,
     pos: new Position(), issues: new Set<string>(),
-    known: Object.freeze({ ...spec, tokens: Object.freeze([...spec.tokens] as [string,string]) }),
+    known: knownRules(spec), requestedQuote:false, requestedOperation:false,
     orders: new Map<string, Order>(), hadFullBook: false, unmined: 0,
     activity: latency.activityOptions ? new MakerActivity(spec.tokens, latency.activityOptions) : undefined,
     payouts: new Map<string, Extract<MakerInput, {kind: 'payout'}>>(),
@@ -80,11 +84,14 @@ export function replayMaker(options: ReplayOptions) {
   type Market = NonNullable<ReturnType<typeof markets.get>>;
   const audit: Audit[] = [], commands: MakerInput[] = [];
   const globallyUsed = new Set<string>(), receipts = new Set<string>(), chain = new Map<string, Op>();
+  const receiptEvidence = new Map<string,string>();
   let orderIndex = 0, fillIndex = 0, mergeIndex = 0, decisionCount = 0;
   const { stage, later, run } = timeline();
   const until = options.until ?? (options.drain ? Infinity : options.inputs.reduce((last, e) => Math.max(last, e.at), -Infinity));
   const recorded = (market: Market, at: number, kind: string, fields: Record<string, unknown> = {}) => {
-    const row: Audit = { kind, market: market.spec.id, at, availableUsd: units(wallet.cash - wallet.reservedCash), ...fields }; audit.push(row); return row;
+    const row: Audit = { ...fields, kind, market: market.spec.id, at, availableUsd: units(wallet.cash - wallet.reservedCash) };
+    audit.push(row);
+    return row;
   };
   function observe(market: Market, observation: MakerObservation) {
     if (!options.strategy) return;
@@ -182,8 +189,10 @@ export function replayMaker(options: ReplayOptions) {
     }
     const action = op.action, qty = micro(action.size);
     const expectedCash = action.kind === 'merge' ? qty : -qty;
-    if (success && (cashDeltaUsd === undefined || micro(cashDeltaUsd) !== expectedCash || shareDeltas?.length !== 2 ||
-        shareDeltas.some(n => micro(n) !== -expectedCash))) {
+    if (success ? (cashDeltaUsd === undefined || micro(cashDeltaUsd) !== expectedCash || shareDeltas?.length !== 2 ||
+        shareDeltas.some(n => micro(n) !== -expectedCash)) :
+        ((cashDeltaUsd ?? 0) !== 0 || shareDeltas?.some(n => n !== 0))) {
+      market.issues.add('unverifiedChainTransfer');
       recorded(market, at, 'unverifiedChainTransfer', { id: operation, receipt, cashDeltaUsd, shareDeltas });
       return;
     }
@@ -248,6 +257,8 @@ export function replayMaker(options: ReplayOptions) {
       return;
     }
     globallyUsed.add(id);
+    if (action.kind === 'split' || action.kind === 'merge') market.requestedOperation = true;
+    else market.requestedQuote = true;
     commands.push({ kind: 'command', market: market.spec.id, at, action, timing });
     const reject = (reason: string) => later(at, 4, () => notice(market, at, { kind: 'localReject', id, reason }));
     if ((action.kind === 'place' || action.kind === 'take') && (at < (market.spec.quoteFromMs ?? market.spec.openMs) || at >= market.spec.endMs)) { reject('outsideMarket'); return; }
@@ -300,6 +311,7 @@ export function replayMaker(options: ReplayOptions) {
       else if (effectiveAt >= market.spec.endMs || order.closed) status = 'expired';
       else if (violation) status = violation;
       else if (ageMs === null) { status = 'bookUnknown'; market.issues.add(status); }
+      else if (market.book.crossed) { status = 'crossedBook'; market.issues.add(status); }
       else if (ageMs > (options.maxBookAgeMs ?? Infinity)) { status = 'staleBook'; market.issues.add(status); }
       else if (action.kind === 'take') {
         const levels = market.book.liquidity(action, options.takerDepthFraction ?? 1);
@@ -307,6 +319,7 @@ export function replayMaker(options: ReplayOptions) {
         else {
           const result = sweep(action, levels, market.spec.takerFeeRate!, reserved);
           status = result.status;
+          if (status === 'feeReserve') market.issues.add(status);
           for (const exec of result.fills) fill(market, order, units(exec.quantity), effectiveAt, effectiveAt, 'arrivalDepth', exec);
         }
       } else {
@@ -393,6 +406,17 @@ export function replayMaker(options: ReplayOptions) {
       });
     }
     stage(input.at, 4, () => {
+      if (input.kind === 'payout' || input.kind === 'rebate' || input.kind === 'chainReceipt') {
+        const fingerprint = JSON.stringify([input.kind,input.market,input.kind === 'chainReceipt'
+          ? [input.operation,input.success,input.cashDeltaUsd,input.shareDeltas,input.feeUsd]
+          : [input.cashUsd,...(input.kind === 'payout' ? [input.shares,input.feeUsd] : [])]]);
+        const existing = receiptEvidence.get(input.receipt);
+        if (existing !== undefined) {
+          if (existing !== fingerprint) market.issues.add('conflictingReceipt');
+          return;
+        }
+        receiptEvidence.set(input.receipt,fingerprint);
+      }
       switch (input.kind) {
         case 'command': submit(market, input.at, input.action, input.timing); break;
         case 'signal': observe(market, input); break;
@@ -435,7 +459,7 @@ export function replayMaker(options: ReplayOptions) {
   run(until);
   const results = [...markets.values()].map(market => {
     const pnl = market.pos.summary(), issues = [...market.issues];
-    if (!market.hadFullBook && (!options.drain || market.orders.size)) issues.push('missingBook');
+    if (!market.hadFullBook && (!options.drain || market.requestedQuote || !market.requestedOperation)) issues.push('missingBook');
     if (options.drain && Array.from(market.orders.values()).some(o => !o.closed && Number.isFinite(o.ackAt))) issues.push('pendingOrder');
     if (market.pos.winner === undefined) issues.push('missingOutcome');
     if (market.unmined) issues.push('pendingFill');
