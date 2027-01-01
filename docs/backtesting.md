@@ -94,11 +94,14 @@ The three [built-in profiles](../src/scenarios.mts) are illustrative. Use matche
 | `queueAheadFraction` | Fraction of visible external depth ahead at entry, from 0 to 1. Default 1. |
 | `cancelCreditFraction` | Fraction of estimated withdrawals credited as queue advancement. Default 0. Positive values can over-credit a decrease that precedes a print. |
 | `takerDepthFraction` | Executable share of displayed depth, default 1. |
-| `maxBookAgeMs` | Maximum age of the older of the two most recent native depth updates. Built-ins use 5 seconds. Omission on a custom path disables this check. |
+| `maxBookAgeMs` | Maximum depth age at order arrival, using the older required native stream. Built-ins use 5 seconds. Omission on a custom path disables this check. |
+| `maxRestingGapMs` | Maximum gap in public market traffic while a quote rests. The built-ins use 5 seconds. Omit to disable on a custom path. A quiet market can also trigger this conservative check. |
 | `latency` | Fixed `placeMs`, `placeAckMs`, `cancelMs`, `cancelAckMs`, `noticeMs`, `minedAfterNoticeMs` and `mergeMs`. Missing ACK delays equal the corresponding effect delay. Other omissions mean zero. |
 | `samples`, `seed` | Supply [empirical delay arrays](replay.md#your-own-timing-model) instead of `latency`. Repeat the profile under distinct names and seeds to compare draws. |
 | `splitMs`, `redemptionMs` | Delays before modeled split inventory or winning-claim credit is available. |
 | `splitFeeUsd`, `mergeFeeUsd` | Modeled per-operation expenses. Default zero. |
+
+A long gap leaves a `restingFeedGap` entry with the first affected interval and order IDs. The runner checks silence before applying the next public update, including a possible fill, and on cancellation or expiry. A quote leaving the book before the threshold does not flag subsequent silence.
 
 Recorded command timing overrides the profile for that command. An ACK without an independent effective time supplies a late bound. An unanswered request stays unresolved. Do not treat a path with no fills as proof that risk disappeared through better trading.
 

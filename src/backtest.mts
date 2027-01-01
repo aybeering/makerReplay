@@ -58,7 +58,7 @@ export function runBacktest(value: unknown, options: BacktestOptions = {}) {
     const {feeds,finish} = source.open();
     const replay = replayWithFeeds({ cashUsd, markets, inputs, latency, strategy, drain:true, until:options.until,
       mirroredDepth:s.makerDepth === 'overlap', queueAheadFraction:s.queueAheadFraction, cancelCreditFraction:s.cancelCreditFraction,
-      takerDepthFraction:s.takerDepthFraction, maxBookAgeMs:s.maxBookAgeMs,
+      takerDepthFraction:s.takerDepthFraction, maxBookAgeMs:s.maxBookAgeMs, maxRestingGapMs:s.maxRestingGapMs,
       operations:operations === 'model' ? {splitMs:s.splitMs,splitFeeUsd:s.splitFeeUsd,mergeFeeUsd:s.mergeFeeUsd} : undefined,
       redemptionMs:redemption === 'model' ? s.redemptionMs : undefined,
     },feeds);

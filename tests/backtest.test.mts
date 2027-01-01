@@ -200,3 +200,19 @@ test('settled drawdown tails identify the responsible finalizations and exact re
   assert.equal(s.recoveryMs,20);
   assert.equal(p.risk.floor.drawdownUsd.p99,1.515);
 });
+
+test('silent intervals while a quote is at risk withhold a result on a print, a cancel or a silent close',()=>{
+  const entry=cmd(1,o.maker('quote',0,'BUY',.4,1));
+  const profile={scenarios:[{name:'guarded',maxRestingGapMs:25},{name:'off'}]};
+  for (const last of [[],[print(100,.4,1)],[cmd(80,o.cancel('quote'))]]) {
+    const r=runBacktest(tape([...book(),entry,...last,outcome()]),profile);
+    assert.equal(r.range,null);
+    assert.deepEqual(r.paths[0].markets[0].issues,['restingFeedGap']);
+    assert.equal(r.paths[0].audit.find(a=>a.kind==='restingFeedGap')?.id,'quote');
+    assert.equal(r.paths[1].affectedMarkets,0);
+  }
+  const fresh=runBacktest(tape([...book(),entry,...book(26),print(51,.4,1),outcome()]),profile);
+  assert.equal(fresh.range?.best.netUsd,.6);
+  const late=runBacktest(tape([...book(),cmd(500,o.maker('late',0,'BUY',.4,1)),print(520,.4,1),outcome()]),profile);
+  assert.equal(late.range?.best.netUsd,.6);
+});

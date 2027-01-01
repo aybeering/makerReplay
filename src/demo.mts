@@ -58,6 +58,10 @@ export function demoTape(): ReplayTape {
         trade(1000,.969,2,'BUY');
         break;
     }
+    // Keep publishing top-of-book observations while a residual maker can remain exposed.
+    if (special || i%6===0) for (const when of [4500,9000,13500]) {
+      feed({type:'best_bid_ask',assetId:a,timestamp:start+when,bestBid:bids[0].price,bestAsk:asks[0].price});
+    }
     const sequence = [1,0,1,0,1,0, 0,1,1,0,0,0, 0,1,0,1,0,0, 1,0,1,1,1,1] as const;
     inputs.push({ kind:'outcome', market, at:start+18_100, winner:sequence[i] });
   }

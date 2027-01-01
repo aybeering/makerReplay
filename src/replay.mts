@@ -46,6 +46,7 @@ export interface ReplayOptions {
   cancelCreditFraction?: number;
   takerDepthFraction?: number;
   maxBookAgeMs?: number;
+  maxRestingGapMs?: number;
   /** Model operations and winning-share credits only on hypothetical paths. */
   operations?: { splitMs: number; splitFeeUsd: number; mergeFeeUsd: number };
   redemptionMs?: number;
@@ -67,7 +68,7 @@ export function replayWithFeeds(options: ReplayOptions, feeds: {fromMs:number; l
   if (options.strategy && options.inputs.some(e => e.kind === 'command')) throw Error('Choose captured intents or a strategy for this replay');
   for (const ratio of [options.queueAheadFraction, options.cancelCreditFraction, options.takerDepthFraction])
     if (ratio !== undefined && !(ratio >= 0 && ratio <= 1)) throw Error('Expected a fraction in [0,1]');
-  for (const n of [options.maxBookAgeMs, options.redemptionMs, ...Object.values(options.operations ?? {})])
+  for (const n of [options.maxBookAgeMs, options.maxRestingGapMs, options.redemptionMs, ...Object.values(options.operations ?? {})])
     if (n !== undefined && (!Number.isFinite(n) || n < 0)) throw Error('Invalid delay or operation cost');
   if (options.operations && options.inputs.some(i => i.kind === 'chainReceipt') ||
       options.redemptionMs !== undefined && options.inputs.some(i => i.kind === 'payout'))
@@ -85,7 +86,7 @@ export function replayWithFeeds(options: ReplayOptions, feeds: {fromMs:number; l
     orders: new Map<string, Order>(), hadFullBook: false, unmined: 0,
     activity: latency.activityOptions ? new MakerActivity(spec.tokens, latency.activityOptions, spec.depthLeg) : undefined,
     payouts: new Map<string, Extract<MakerInput, {kind: 'payout'}>>(),
-    crossCheckedAt: -Infinity, crossedOrders: new Set<string>(),
+    crossCheckedAt: -Infinity, crossedOrders: new Set<string>(), lastFeedAt: -Infinity,
   }]));
   type Market = NonNullable<ReturnType<typeof markets.get>>;
   const audit: Audit[] = [], commands: MakerInput[] = [];
@@ -99,6 +100,17 @@ export function replayWithFeeds(options: ReplayOptions, feeds: {fromMs:number; l
     audit.push(row);
     return row;
   };
+  function checkSilence(market:Market,at:number) {
+    const limit=options.maxRestingGapMs;
+    if (limit===undefined || at-market.lastFeedAt<=limit || market.issues.has('restingFeedGap')) return;
+    for (const order of market.orders.values()) {
+      if (order.venue?.status!=='resting') continue;
+      const from=Math.max(order.venue.arrivedAt!,market.lastFeedAt);
+      if (at-from<=limit) continue;
+      market.issues.add('restingFeedGap');
+      recorded(market,at,'restingFeedGap',{id:order.post.id,from,gapMs:at-from});
+    }
+  }
   function observe(market: Market, observation: MakerObservation) {
     if (!options.strategy) return;
     const at = observation.at;
@@ -256,6 +268,7 @@ export function replayWithFeeds(options: ReplayOptions, feeds: {fromMs:number; l
         const rejected = timing?.ackAt != null && timing.rejected;
         later(effectiveAt, 2, () => {
           if (rejected) return;
+          checkSilence(market,effectiveAt);
           if (order.venue) market.book.cancel(id, effectiveAt);
           else if (timing) market.issues.add('cancelBeforeObservedAdmission');
         });
@@ -344,6 +357,7 @@ export function replayWithFeeds(options: ReplayOptions, feeds: {fromMs:number; l
           const expires = action.expirationMs - 60_000;
           later(expires, -1, () => {
             if (order.venue?.status !== 'resting') return;
+            checkSilence(market,expires);
             market.book.cancel(id, expires);
             order.venue.status = 'expired';
             recorded(market, expires, 'orderExpired', { id });
@@ -368,6 +382,7 @@ export function replayWithFeeds(options: ReplayOptions, feeds: {fromMs:number; l
     });
   }
   for (const market of markets.values()) stage(market.spec.endMs, 1, () => {
+    checkSilence(market,market.spec.endMs);
     market.book.queue.finish(market.spec.endMs);
     for (const order of market.orders.values()) if (!order.closed && order.venue?.status === 'expired') reconcile(market, order, market.spec.endMs);
     notice(market, market.spec.endMs, { kind: 'marketClosed' });
@@ -393,6 +408,8 @@ export function replayWithFeeds(options: ReplayOptions, feeds: {fromMs:number; l
         continue;
       }
       if (exchangeAt < market.spec.endMs) stage(exchangeAt, 0, () => {
+        checkSilence(market,exchangeAt);
+        market.lastFeedAt=exchangeAt;
         const before = market.book.queue.fills.length;
         const print = market.book.publicEvent(input.event, reason => market.issues.add(reason));
         market.hadFullBook ||= market.book.ready;
