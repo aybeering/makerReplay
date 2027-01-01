@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { demoTape, engineVersion, runBacktest, writeBacktestReport } from '../src/index.mts';
-import { book, market, outcome } from './fixtures.mts';
+import { book, cmd, market, outcome, print } from './fixtures.mts';
 
 const file=(name:string)=>fileURLToPath(new URL(name,import.meta.url));
 const dir=(t:test.TestContext)=>{
@@ -46,6 +46,24 @@ test('one command writes a complete, repeatable artifact set, never overwriting 
     '"floorDrawdown","USD"','"marketLoss","USD"']) assert.ok(tails.includes(value),value);
   assert.ok(read(first,'report.html').includes('id="report"'));
 });
+test('the CLI labels hypothetical crossings separately from the headline range',t=>{
+  const d=dir(t);
+  const data={version:1,markets:[market],cashUsd:10,inputs:[...book(),
+    cmd(1,{kind:'place',leg:0,side:'BUY',size:3,price:.4,id:'order'}),print(600,.39,2),outcome()]};
+  writeFileSync(join(d,'input.json'),JSON.stringify(data));
+  assert.equal(run(d,'input.json','--out','default').status,2);
+  const p=run(d,'input.json','--crossing-sensitivity','--out','paired');
+  assert.equal(p.status,0,p.stderr);
+  assert.match(p.stdout,/Crossing sensitivity only/);
+  const report=join(d,'paired'), summary=JSON.parse(read(report,'summary.json'));
+  assert.equal(summary.range,null);
+  assert.equal(summary.sensitivity.pairs.length,3);
+  assert.equal(summary.sensitivity.pairs[0].differenceUsd,1.2);
+  assert.match(read(report,'fills.csv'),/,"throughVolume"\n/);
+  assert.match(read(report,'markets.csv'),/,"samePrice","tradeThroughUnresolved"/);
+  assert.match(read(report,'report.html'),/Crossing sensitivity only/);
+});
+
 test('failed evidence still produces diagnostics and signals the caller with exit code 2', t=>{
   const d=dir(t);
   writeFileSync(join(d,'partial.json'),JSON.stringify({version:1,markets:[market],cashUsd:100,inputs:book()}));

@@ -44,7 +44,7 @@ export interface Ticket extends Intent {
   filled: number;
   status: 'pending' | 'resting' | 'filled' | 'cancelled' | 'rejected' | 'expired';
 }
-export interface MakerFill { orderId: string; timestamp: number; price: number; size: number }
+export interface MakerFill { orderId: string; timestamp: number; price: number; size: number; through?: true }
 
 // External shares and our own earlier orders are consumed from one FIFO budget.
 class PriceQueue {
@@ -100,6 +100,7 @@ class PriceQueue {
       }
     }
     this.orders = this.orders.filter(order => order.status === 'resting');
+    return shares(budget);
   }
 }
 
@@ -279,7 +280,7 @@ export class MakerQueue {
     }
   }
 
-  event(event: MarketEvent) {
+  event(event: MarketEvent, betterTicks: readonly number[] = []) {
     const book = this.books.get(event.assetId)!;
     if (event.type !== 'last_trade_price' && event.sequence !== undefined && book.sourceSequence !== undefined &&
         BigInt(event.sequence) <= BigInt(book.sourceSequence) && (event.type !== 'book' || book.fullDepth)) return false;
@@ -300,7 +301,7 @@ export class MakerQueue {
         if (this.executions.has(event.executionId)) return false;
         this.executions.add(event.executionId);
       }
-      this.trade(book, event.makerSide ?? opposite(event.side), ticks(event.price), event.size, event.timestamp);
+      this.trade(book, event.makerSide ?? opposite(event.side), ticks(event.price), event.size, event.timestamp, betterTicks);
       return true;
     }
     if (event.sequence !== undefined || (event.type === 'book' && !older)) book.sourceSequence = event.sequence;
@@ -347,11 +348,10 @@ export class MakerQueue {
     return this.lastEventAt !== undefined && now - this.lastEventAt > thresholdMs;
   }
 
-  private trade(book: AssetBook, side: Side, price: number, size: number, timestamp: number) {
+  private trade(book: AssetBook, side: Side, price: number, size: number, timestamp: number, betterTicks: readonly number[]) {
     const level = book.level(side, price);
     if (!level.known || !(size > 0)) return;
-    // A public execution reports shares at this price. A sweep arrives as separate price-level prints.
-    level.consume(size, (order, quantity) => {
+    const fill = (order: Ticket, quantity: number) => {
       order.filled = shares(order.filled + quantity);
       const remaining = shares(order.size - order.filled);
       if (remaining < epsilon) order.status = 'filled';
@@ -359,8 +359,20 @@ export class MakerQueue {
         order.status = 'cancelled';
         order.cancelledRemainder = remaining;
       }
-      this.fills.push({ orderId: order.id, timestamp, price: order.price, size: quantity });
-    });
+      this.fills.push({ orderId: order.id, timestamp, price: order.price, size: quantity,
+        ...(ticks(order.price) !== price && { through: true as const }) });
+    };
+    // Opt-in counterfactual. Infer that the external queue at better prices cleared.
+    // Every simulated fill still has to spend shares from this one identified print.
+    let budget = size;
+    for (const tick of betterTicks) {
+      if (budget <= epsilon) break;
+      const better = book.level(side, tick);
+      for (const order of better.orders) order.flowAhead = order.externalAhead = 0;
+      budget = better.consume(budget, fill);
+    }
+    if (budget > epsilon) level.consume(budget, fill);
+    // Historical displayed depth reflects the original print, regardless of the scenario.
     level.shown = Math.max(0, level.shown - size);
     for (const order of level.orders) order.externalAhead = Math.min(order.externalAhead, level.shown);
   }

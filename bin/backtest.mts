@@ -15,6 +15,7 @@ const help = `Usage: maker-backtest [demo | TAPE.json | JOURNAL.ndjson] [options
   --strategy FILE  Trusted local module exporting a default strategy factory
   --reader FILE    Trusted local module exporting a tape reader for a custom input
   --use-receipts   Attribute captured cash and operation receipts to this strategy
+  --crossing-sensitivity  Compare same-price and through-volume assumptions separately
   --journal        Read a recorded public-market journal
   --save-demo FILE Write the synthetic input tape to a new JSON file
   --help           Print this help
@@ -23,7 +24,7 @@ No arguments run the offline demo. Exit codes: 0 complete, 1 error, 2 incomplete
 async function main() {
   const { values:v,positionals }=parseArgs({allowPositionals:true,options:{
     out:{type:'string'},config:{type:'string'},strategy:{type:'string'},reader:{type:'string'},journal:{type:'boolean'},
-    'use-receipts':{type:'boolean'},'save-demo':{type:'string'},help:{type:'boolean'},
+    'use-receipts':{type:'boolean'},'crossing-sensitivity':{type:'boolean'},'save-demo':{type:'string'},help:{type:'boolean'},
   }});
   if (v.help) return console.log(help);
   if (positionals.length>1) throw Error(help);
@@ -33,7 +34,8 @@ async function main() {
   if (!demo && v['save-demo']) throw Error('--save-demo requires demo');
   const read=(file:string) => JSON.parse(readFileSync(file,'utf8'));
   const options:BacktestOptions=v.config ? read(v.config) : {};
-  checkKeys(options,['scenarios','operations','redemption','tickPolicy','until'],'configuration');
+  checkKeys(options,['scenarios','operations','redemption','tickPolicy','crossingSensitivity','until'],'configuration');
+  if (v['crossing-sensitivity']) options.crossingSensitivity=true;
   const journal=v.journal ? readMakerJournal(input) : undefined;
   const fingerprint=(file:string) => createHash('sha256').update(readFileSync(file)).digest('hex');
   async function load(file:string) {
@@ -59,6 +61,12 @@ async function main() {
   console.table(report.paths.map(p=>({scenario:p.name,status:p.status,netUsd:p.netUsd,maxDrawdownUsd:p.risk.settled?.maxDrawdownUsd ?? null,
     fills:p.execution.makerFills+p.execution.takerFills,markets:p.tradedMarkets,feesUsd:p.feesUsd,p99AckMs:p.latencyMs.orderAck.p99,flagged:p.affectedMarkets})));
   if (report.range) console.log('Net P&L across paths (USD, excluding rebates)',report.range.worst.netUsd,'to',report.range.best.netUsd);
+  if (report.sensitivity) {
+    console.log('Crossing sensitivity only. No primary range. Differences are through-volume minus same-price (USD).');
+    console.table(report.sensitivity.pairs);
+    const range=report.sensitivity.range;
+    if (range) console.log('Sensitivity across assumed paths (USD, excluding rebates)',range.worst.netUsd,'to',range.best.netUsd);
+  }
   if (report.paths.some(p=>p.status==='incomplete')) {
     console.warn('Incomplete evidence. Review the issues in markets.csv. No range issued.');
     process.exitCode=2;

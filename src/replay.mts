@@ -60,8 +60,11 @@ export function replayMaker(options: ReplayOptions) {
   return replayWithFeeds(options,[]);
 }
 
+export type CrossingPolicy = 'strict' | 'samePrice' | 'throughVolume';
+
 /** A new feed cannot have work earlier than its lower bound on either clock. */
-export function replayWithFeeds(options: ReplayOptions, feeds: {fromMs:number; load():MakerInput[]}[]) {
+export function replayWithFeeds(options: ReplayOptions, feeds: {fromMs:number; load():MakerInput[]}[],
+                                policy: CrossingPolicy = 'strict') {
   if (!Number.isFinite(options.cashUsd) || options.cashUsd < 0) throw Error('Opening cash must be finite and nonnegative');
   if (!options.markets.length || new Set(options.markets.map(m => m.id)).size !== options.markets.length) throw Error('Specify unique markets');
   if (options.until !== undefined && !Number.isFinite(options.until)) throw Error('Invalid replay end time');
@@ -81,7 +84,7 @@ export function replayWithFeeds(options: ReplayOptions, feeds: {fromMs:number; l
     spec: { ...spec }, book: new BinaryBook(spec.tokens, options.mirroredDepth, profile, spec.depthLeg),
     local: options.strategy ? new BinaryBook(spec.tokens, true, initialProfile, spec.depthLeg) : undefined,
     localTimes: new Map<string, number>(), ruleAt: -Infinity, redeemable: false,
-    pos: new Position(), issues: new Set<string>(),
+    pos: new Position(), issues: new Set<string>(), assumptions: new Set<string>(),
     known: knownRules(spec), requestedQuote:false, requestedOperation:false,
     orders: new Map<string, Order>(), hadFullBook: false, unmined: 0,
     activity: latency.activityOptions ? new MakerActivity(spec.tokens, latency.activityOptions, spec.depthLeg) : undefined,
@@ -170,7 +173,7 @@ export function replayWithFeeds(options: ReplayOptions, feeds: {fromMs:number; l
     });
   }
   function fill(market: Market, order: Order, size: number, exchangeAt: number, receivedAt: number,
-                evidence: string, execution?: Execution) {
+                evidence: string, execution?: Execution, through = false) {
     const post = order.post, qty = micro(size), delay = latency.fill(fillIndex++);
     if (!qty) return;
     if (!(delay.noticeMs >= 0 && delay.minedAfterNoticeMs >= 0)) throw Error('Fill notices must follow matching');
@@ -185,7 +188,7 @@ export function replayWithFeeds(options: ReplayOptions, feeds: {fromMs:number; l
     order.lastReportAt = Math.max(order.lastReportAt, reportAt);
     market.unmined++;
     recorded(market, exchangeAt, 'match', { id: post.id, evidence, leg: post.leg, side: post.side, liquidity, price,
-      size: units(qty), valueUsd: units(value), feeUsd: units(fee), ...(execution && { available: execution.available }), receivedAt, reportAt, minedAt });
+      ...(through && { allocation:'throughVolume' }), size: units(qty), valueUsd: units(value), feeUsd: units(fee), ...(execution && { available: execution.available }), receivedAt, reportAt, minedAt });
     later(reportAt, 3, () => {
       order.noticedQty += qty;
       if (post.side === 'BUY') order.reserved -= value + fee;
@@ -411,7 +414,7 @@ export function replayWithFeeds(options: ReplayOptions, feeds: {fromMs:number; l
         checkSilence(market,exchangeAt);
         market.lastFeedAt=exchangeAt;
         const before = market.book.queue.fills.length;
-        const print = market.book.publicEvent(input.event, reason => market.issues.add(reason));
+        const print = market.book.publicEvent(input.event, reason => market.issues.add(reason), policy === 'throughVolume');
         market.hadFullBook ||= market.book.ready;
         if (market.orders.size && market.crossCheckedAt !== exchangeAt && input.event.type !== 'last_trade_price') {
           market.crossCheckedAt = exchangeAt;
@@ -419,16 +422,17 @@ export function replayWithFeeds(options: ReplayOptions, feeds: {fromMs:number; l
             const ids = market.book.crossedResting(options.takerDepthFraction).filter(id => !market.crossedOrders.has(id));
             if (!ids.length) return;
             for (const id of ids) market.crossedOrders.add(id);
-            market.issues.add('restingQuoteCrossedWithoutPrint');
-            recorded(market, exchangeAt, 'restingQuoteCrossedWithoutPrint', { orderIds: ids });
+            (policy === 'strict' ? market.issues : market.assumptions).add('restingQuoteCrossedWithoutPrint');
+            recorded(market, exchangeAt, 'restingQuoteCrossedWithoutPrint', { policy, orderIds: ids });
           });
         }
         if (!print) return;
         for (const match of market.book.queue.fills.slice(before))
-          fill(market, market.orders.get(match.orderId)!, match.size, exchangeAt, input.at, print.evidence);
+          fill(market, market.orders.get(match.orderId)!, match.size, exchangeAt, input.at, print.evidence, undefined, match.through);
         if (print.through.length) {
-          market.issues.add('tradeThroughUnresolved');
-          recorded(market, exchangeAt, 'tradeThroughUnresolved', { evidence: print.evidence, orderIds: print.through });
+          (policy === 'strict' ? market.issues : market.assumptions).add('tradeThroughUnresolved');
+          recorded(market, exchangeAt, 'tradeThroughUnresolved', { policy, evidence: print.evidence, orderIds: print.through,
+            normalizedPrice: print.price, printShares: print.size });
         }
       });
       if (options.strategy) stage(input.at, 4, () => {
@@ -510,7 +514,7 @@ export function replayWithFeeds(options: ReplayOptions, feeds: {fromMs:number; l
     if (market.unmined) issues.push('pendingFill');
     if (market.payouts.size) issues.push('pendingPayout');
     if (Array.from(chain.values()).some(op => op.market === market.spec.id)) issues.push('pendingChain');
-    return { market: market.spec.id, ...wallet.view(market.pos), ...pnl, issues, scoredNetExRebate: issues.length ? null : pnl.netExRebate };
+    return { market: market.spec.id, ...wallet.view(market.pos), ...pnl, issues, modeledCrossings: [...market.assumptions], scoredNetExRebate: issues.length ? null : pnl.netExRebate };
   });
   const scored = results.every(market => market.scoredNetExRebate !== null) && results.length > 0;
   const latencyPools: Record<string, number> = {};

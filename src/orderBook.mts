@@ -155,7 +155,7 @@ export class BinaryBook {
     if (mirror === null) return same;
     return side === 'BUY' ? Math.max(mirror, same) : Math.min(mirror, same);
   }
-  publicEvent(e: MarketEvent, onIssue: (issue: string) => void) {
+  publicEvent(e: MarketEvent, onIssue: (issue: string) => void, allowThrough = false) {
     const leg = this.tokens.indexOf(e.assetId);
     if (leg < 0) return;
     if (this.depthLeg !== undefined && leg !== this.depthLeg && e.type !== 'last_trade_price')
@@ -178,16 +178,16 @@ export class BinaryBook {
         if ((!e.transactionHash && affected) || (earlier?.leg === leg && (affected || earlier.affected))) onIssue('ambiguousPrintIdentity');
         if (!earlier) this.coarseIds.set(evidence, { leg, affected });
       }
-      if (!this.queue.event({ ...e, ...stamp, ...norm, makerSide, executionId: evidence })) return;
+      const better = Array.from(this.resting).filter(o => o.status === 'resting' && o.side === makerSide &&
+        (makerSide === 'BUY' ? o.price > norm.price : o.price < norm.price));
+      const prices = allowThrough && better.length ?
+        [...new Set(better.map(o => tick(o.price)))].sort((a,b) => makerSide === 'BUY' ? b-a : a-b) : [];
+      if (!this.queue.event({ ...e, ...stamp, ...norm, makerSide, executionId: evidence }, prices)) return;
       const px = tick(norm.price), quantity = micro(e.size);
       this.native[0].print(makerSide,px,quantity,e.timestamp);
       this.native[1].print(flip(makerSide),10_000-px,quantity,e.timestamp);
-      const through: string[] = [];
-      for (const order of this.resting) {
-        if (order.status !== 'resting') this.resting.delete(order);
-        else if (order.side === makerSide && (makerSide === 'BUY' ? order.price > norm.price : order.price < norm.price)) through.push(order.id);
-      }
-      return { evidence, through };
+      for (const o of this.resting) if (o.status !== 'resting') this.resting.delete(o);
+      return { evidence, through: better.map(o => o.id), price: norm.price, size: e.size };
     }
     if (e.sequence !== undefined) {
       const seq = BigInt(e.sequence);

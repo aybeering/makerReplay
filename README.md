@@ -28,6 +28,8 @@ Open the printed `reports/<run-id>/report.html` locally. The viewer includes Eng
 
 Here, faster execution loses more. The range covers the selected assumptions. It gives no probability or guarantee about live returns. A data gap, conflicting receipt or unresolved market withholds the headline range and leaves the diagnostics available.
 
+When the market trades past a resting order without a print at its level, the default run flags the uncertainty. Add `--crossing-sensitivity` to compare two assumptions on each path and see the dollar difference separately. Neither assigns fills from quote movement alone. See [crossing sensitivity](docs/backtesting.md#crossing-sensitivity).
+
 ## Write one strategy
 
 The [sample factory](examples/oneOrder.mts) submits one order on the first complete book. Each path starts with fresh state. The [input](examples/publicFrames.json) uses public WebSocket frames with local receive times. The [two execution profiles](examples/scenarios.json) are editable JSON.

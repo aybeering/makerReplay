@@ -17,7 +17,7 @@ function cell(value: unknown) {
 const csv = (...fields: unknown[]) => fields.map(cell).join(',') + '\n';
 function* fills({ name, audit }: ScenarioReport) {
   for (const r of audit) if (r.kind === 'match') yield csv(name,r.market,r.id,r.liquidity,r.leg,r.side,r.at,r.reportAt,r.minedAt,
-    r.price,r.size,r.valueUsd,r.feeUsd,r.evidence,r.available);
+    r.price,r.size,r.valueUsd,r.feeUsd,r.evidence,r.available,r.allocation ?? (r.liquidity==='maker'?'samePrice':'arrivalDepth'));
 }
 function* orders({ name, commands, audit }: ScenarioReport) {
   const intent = new Map<string,Audit>(), arrivals = new Map<string,Audit>();
@@ -58,7 +58,7 @@ function* orders({ name, commands, audit }: ScenarioReport) {
 function* markets(p: ScenarioReport) {
   for (const r of p.markets) yield csv(p.name,r.market,r.openMs,r.endMs,r.finalizedAt,r.winningLeg,r.scoredNetExRebate,
     r.netIfWinner[0],r.netIfWinner[1],r.sellPnl,r.mergePnl,r.heldPairPnl,r.settlementDirectionalPnl,r.fees,r.postedRebates,
-    r.fills,r.makerShares,r.takerShares,r.volumeUsd,r.worstOpenPnlUsd,r.peakDirectionalShares,r.issues.join('|'));
+    r.fills,r.makerShares,r.takerShares,r.volumeUsd,r.worstOpenPnlUsd,r.peakDirectionalShares,r.issues.join('|'),p.settings.crossingPolicy,r.modeledCrossings.join('|'));
 }
 function* equity(p: ScenarioReport) {
   for (const kind of ['floor','settled'] as const) for (const pt of p.risk[kind]?.points ?? [])
@@ -116,8 +116,8 @@ export function writeBacktestReport(report: BacktestReport, directory?: string) 
   save('summary.json',[JSON.stringify(summary)+'\n']);
   save('audit.ndjson',combine(report,'',audit));
   save('orders.csv',combine(report,'scenario,market,requestedMs,sentMs,effectiveMs,ackMs,timingSource,id,kind,leg,side,limit,size,amountUsd,timeInForce,postOnly,expirationMs,initialStatus,aheadShares,bookAgeMs,filledShares,volumeUsd,vwap,tradeFeesUsd',orders));
-  save('fills.csv',combine(report,'scenario,market,id,liquidity,leg,side,matchMs,noticeMs,minedMs,price,shares,volumeUsd,feeUsd,evidence,availableAtLevel',fills));
-  save('markets.csv',combine(report,'scenario,market,openMs,endMs,finalizedMs,winner,netUsd,netIf0,netIf1,sales,merges,pairs,directional,fees,rebates,fills,makerShares,takerShares,volumeUsd,worstOpenPnlUsd,peakDirectionalShares,issues',markets));
+  save('fills.csv',combine(report,'scenario,market,id,liquidity,leg,side,matchMs,noticeMs,minedMs,price,shares,volumeUsd,feeUsd,evidence,availableAtLevel,allocation',fills));
+  save('markets.csv',combine(report,'scenario,market,openMs,endMs,finalizedMs,winner,netUsd,netIf0,netIf1,sales,merges,pairs,directional,fees,rebates,fills,makerShares,takerShares,volumeUsd,worstOpenPnlUsd,peakDirectionalShares,issues,crossingPolicy,modeledCrossings',markets));
   save('equity.csv',combine(report,'scenario,curve,atMs,market,pnlUsd,drawdownUsd',equity));
   save('latency.csv',combine(report,'scenario,metric,n,minMs,meanMs,p50Ms,p90Ms,p95Ms,p99Ms,maxMs,countAtOrAboveP99',percentiles));
   save('tails.csv',combine(report,'scenario,metric,unit,market,id,atMs,value,p99,n,countAtOrAboveP99',tails));

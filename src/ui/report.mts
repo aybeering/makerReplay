@@ -7,7 +7,7 @@ import { styles } from './styles.mts';
 export function renderReport(report: BacktestReport) {
   const values = { ...report, paths:report.paths.map(({commands:_,...p}) => p) };
   const data = JSON.stringify(values).replaceAll('<','\\u003c').replaceAll('&','\\u0026');
-  const fallback = report.range ? 'Net P&amp;L from $'+report.range.worst.netUsd+' to $'+report.range.best.netUsd :
+  const fallback = report.sensitivity ? 'Crossing sensitivity only. See the paired results in summary.json.' : report.range ? 'Net P&amp;L from $'+report.range.worst.netUsd+' to $'+report.range.best.netUsd :
     'See summary.json for per-path results and data quality.';
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">

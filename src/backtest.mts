@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { MakerStrategy } from './contracts.mts';
-import { replayWithFeeds } from './replay.mts';
+import { type CrossingPolicy, replayWithFeeds } from './replay.mts';
 import { parseTape } from './tape.mts';
 import { recording } from './recording.mts';
 import { riskReport } from './risk.mts';
@@ -21,6 +21,8 @@ export interface BacktestOptions {
   operations?: Mode;
   redemption?: Mode;
   tickPolicy?: 'events' | 'infer-extremes';
+  /** Evaluate two explicit crossing assumptions per scenario. Leaves the primary range empty. */
+  crossingSensitivity?: boolean;
   until?: number;
 }
 
@@ -28,12 +30,19 @@ const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(va
 
 /** Evaluate independent executions of one tape. Never splice the best market from each path. */
 export function runBacktest(value: unknown, options: BacktestOptions = {}) {
-  checkKeys(options,['scenarios','strategyFactory','strategyId','readerId','useRecordedReceipts','operations','redemption','tickPolicy','until'],'backtest option');
+  checkKeys(options,['scenarios','strategyFactory','strategyId','readerId','useRecordedReceipts','operations','redemption','tickPolicy','crossingSensitivity','until'],'backtest option');
   const tape = parseTape(value);
   const { markets, cashUsd } = tape;
   const scenarios = options.scenarios === undefined ? defaultScenarios() : options.scenarios;
   if (!Array.isArray(scenarios) || !scenarios.length) throw Error('Supply at least one scenario');
-  const configs = scenarios.map(configure);
+  if (options.crossingSensitivity !== undefined && typeof options.crossingSensitivity !== 'boolean')
+    throw Error('Expected a boolean crossingSensitivity');
+  const policies: CrossingPolicy[] = options.crossingSensitivity ? ['samePrice','throughVolume'] : ['strict'];
+  const configs = scenarios.flatMap(scenario => policies.map(crossingPolicy => {
+    const { latency, settings } = configure(scenario);
+    const name = crossingPolicy === 'strict' ? settings.name : settings.name+' · '+crossingPolicy;
+    return { latency, settings:{ ...settings, name, crossingPolicy } };
+  }));
   if (new Set(scenarios.map(s => s.name)).size !== scenarios.length) throw Error('Scenario names must be unique');
   const tickPolicy = options.tickPolicy ?? 'events';
   if (!['events','infer-extremes'].includes(tickPolicy)) throw Error('Unknown tick policy');
@@ -61,7 +70,7 @@ export function runBacktest(value: unknown, options: BacktestOptions = {}) {
       takerDepthFraction:s.takerDepthFraction, maxBookAgeMs:s.maxBookAgeMs, maxRestingGapMs:s.maxRestingGapMs,
       operations:operations === 'model' ? {splitMs:s.splitMs,splitFeeUsd:s.splitFeeUsd,mergeFeeUsd:s.mergeFeeUsd} : undefined,
       redemptionMs:redemption === 'model' ? s.redemptionMs : undefined,
-    },feeds);
+    },feeds,s.crossingPolicy);
     const { perMarket, execution, latencyMs } = executionSummary(replay.audit, cutoff, finish(), replay.pendingOrders);
     const risk = riskReport(replay,cashUsd,markets,options.until);
     const rows = risk.markets.map((m,i) => ({...m, openMs:markets[i].openMs, endMs:markets[i].endMs,
@@ -71,14 +80,15 @@ export function runBacktest(value: unknown, options: BacktestOptions = {}) {
     const net = replay.scoredNetExRebate, rebatesUsd = sum('postedRebates');
     return {
       name:s.name, settings:s, latencyPools:replay.latencyPools,
-      status: net === null ? 'incomplete' : execution.filled + execution.partial + execution.splits + execution.merges ? 'scored' : 'inactive',
+      status: net === null ? 'incomplete' : !(execution.filled + execution.partial + execution.splits + execution.merges) ?
+        'inactive' : options.crossingSensitivity ? 'sensitivity' : 'scored',
       netUsd:net, feesUsd:sum('fees'), rebatesUsd,
       netWithRebatesUsd:net === null ? null : units(micro(net)+micro(rebatesUsd)),
       attribution:net === null ? null : { sellsUsd:sum('sellPnl'), mergesUsd:sum('mergePnl'),
         heldPairsUsd:sum('heldPairPnl'), directionalUsd:sum('settlementDirectionalPnl'), costsUsd:sum('fees') },
       wallet:{cashUsd:replay.cashUsd,availableUsd:replay.availableUsd,reservedUsd:replay.reservedUsd,
         pendingSaleUsd:replay.pendingSaleUsd,pendingChain:replay.pendingChain,pendingOrders:replay.pendingOrders,payoutDueUsd:sum('payoutDue')},
-      markets:rows, affectedMarkets:rows.filter(m=>m.issues.length).length, tradedMarkets:perMarket.size,
+      markets:rows, modeledMarkets:rows.filter(m=>m.modeledCrossings.length).length, affectedMarkets:rows.filter(m=>m.issues.length).length, tradedMarkets:perMarket.size,
       execution, latencyMs, risk:risk.risk, audit:replay.audit, commands:replay.commands,
     };
   });
@@ -88,12 +98,21 @@ export function runBacktest(value: unknown, options: BacktestOptions = {}) {
     ...(options.readerId && { readerId:options.readerId }),
     operations, redemption, tickPolicy, until:options.until ?? null,
     scenariosSource:options.scenarios ? 'custom' : 'illustrative',
-    runSha256:digest([engineVersion,identity.tapeSha256,strategyId,operations,redemption,tickPolicy,cutoff,scenarios,options.readerId]),
+    runSha256:digest([engineVersion,identity.tapeSha256,strategyId,operations,redemption,tickPolicy,cutoff,scenarios,options.readerId,policies]),
   };
   const ranked = paths.filter(p => p.netUsd !== null).map(p => ({name:p.name,netUsd:p.netUsd!})).sort((a,b)=>a.netUsd-b.netUsd);
-  const range = ranked.length === paths.length && paths.length >= 2
+  const envelope = ranked.length === paths.length && paths.length >= 2
     ? { worst:ranked[0], best:ranked.at(-1)!, widthUsd:units(micro(ranked.at(-1)!.netUsd)-micro(ranked[0].netUsd)) } : null;
-  return { schemaVersion:1, metadata, markets, range, paths };
+  const sensitivity = options.crossingSensitivity ? {
+    range:envelope,
+    pairs:scenarios.map(({name},i) => {
+      const samePriceUsd = paths[2*i].netUsd, throughVolumeUsd = paths[2*i+1].netUsd;
+      const differenceUsd = samePriceUsd === null || throughVolumeUsd === null ? null :
+        units(micro(throughVolumeUsd)-micro(samePriceUsd));
+      return { name, samePriceUsd, throughVolumeUsd, differenceUsd };
+    }),
+  } : null;
+  return { schemaVersion:1, metadata, markets, range:sensitivity ? null : envelope, sensitivity, paths };
 }
 export type BacktestReport = ReturnType<typeof runBacktest>;
 export type ScenarioReport = BacktestReport['paths'][number];

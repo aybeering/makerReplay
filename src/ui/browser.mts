@@ -3,7 +3,8 @@ import type { drawCurve } from './chart.mts';
 
 /** Offline viewer. Only text nodes receive strings from the tape or strategy. */
 export function mount(report: BacktestReport, draw: typeof drawCurve) {
-  const { metadata:meta, paths, range } = report;
+  const { metadata:meta, paths, sensitivity } = report;
+  const range = sensitivity?.range ?? report.range;
   const app = document.querySelector('main')!, foot=document.querySelector('footer')!;
   const dialog = document.querySelector('dialog')!, language = document.querySelector<HTMLButtonElement>('#language')!;
   const state = new URLSearchParams(location.hash.slice(1));
@@ -59,7 +60,10 @@ export function mount(report: BacktestReport, draw: typeof drawCurve) {
   const time=(ms:number)=>ms>1e11 ? new Date(ms).toISOString().replace('T',' ').slice(0,-1):number(ms)+' ms';
   const status = (s:string) => s==='incomplete' ? text('Incomplete','证据不全') :
     s==='inactive' ? text('Inactive','无成交') : text('Scored','已核对');
-  const pathBtn = (i:number) => btn(paths[i].name,()=>{selected=i; refresh('path-'+i);},'link');
+  const pathName = (i:number) => sensitivity ? sensitivity.pairs[Math.floor(i/2)].name+' · '+
+    (paths[i].settings.crossingPolicy==='samePrice'?text('Same price','仅同价'):text('Through','穿价分配')) : paths[i].name;
+  const displayName = (name:string) => pathName(paths.findIndex(p=>p.name===name));
+  const pathBtn = (i:number) => btn(pathName(i),()=>{selected=i; refresh('path-'+i);},'link');
   const observer = new ResizeObserver(()=>paint());
   let paint=()=>{};
   function refresh(focusId?:string) {
@@ -76,12 +80,13 @@ export function mount(report: BacktestReport, draw: typeof drawCurve) {
     document.querySelector('#subtitle')!.textContent=text('Execution report','执行报告');
     const synthetic = meta.strategyId==='synthetic-demo';
     const intro = el('div');
-    const label = el('div',text('Net P&L across execution paths','各执行情景净损益'),'eyebrow');
+    const label = el('div',sensitivity ? text('Crossing sensitivity only','穿价假设下的净损益') :
+      text('Net P&L across execution paths','各执行情景净损益'),'eyebrow');
     label.append(el('span',synthetic?text('Synthetic demo','合成演示'):text('Offline replay','离线回放'),'tag'));
     const headline = range ? money(range.worst.netUsd)+text(' to ',' 至 ')+money(range.best.netUsd) :
       paths.length===1 && path.netUsd!==null ? money(path.netUsd) : text('Range withheld','区间未出具');
     intro.append(label,el('h1',headline),el('p',range?
-      text('Low · ','最低 · ')+range.worst.name+'     /     '+text('High · ','最高 · ')+range.best.name+'     /     '+
+      text('Low · ','最低 · ')+displayName(range.worst.name)+'     /     '+text('High · ','最高 · ')+displayName(range.best.name)+'     /     '+
       text('Spread ','差额 ')+money(range.widthUsd) :
       paths.length===1 && path.netUsd!==null ? text('Single execution path','单条执行路径') :
         text('Resolve all flagged paths before comparing returns.','先核对所有被标记的异常路径。')));
@@ -93,14 +98,24 @@ export function mount(report: BacktestReport, draw: typeof drawCurve) {
       paths.map((p,i)=>[pathBtn(i),usd(p.netUsd),p.affectedMarkets?el('span',p.affectedMarkets+' '+text('flagged','场异常'),'bad'):
         p.tradedMarkets+' / '+p.markets.length,money(p.risk.settled?.maxDrawdownUsd ?? null)]),selected);
     app.append(group('hero',intro,group('box',comparison)));
-    if(path.status!=='scored'){
+    if(sensitivity) {
+      const comparison = el('section');
+      comparison.append(el('h2',text('How much do through-prints change P&L?','穿价成交假设影响了多少收益？')),
+        table([text('Scenario','情景'),text('Same price only','仅同价'),text('Through volume','穿价分配'),text('Change','差额')],
+          sensitivity.pairs.map(p=>[p.name,usd(p.samePriceUsd),usd(p.throughVolumeUsd),usd(p.differenceUsd)]),Math.floor(selected/2)),
+        note(text('Both paths require printed volume. The second allocates it to better resting prices first. Quotes alone never fill an order. These assumptions are excluded from the primary range.',
+          '两条路径都要求有成交记录。第二条优先将已成交的份数分给报价更优的挂单。仅盘口穿价不会触发成交。这些假设不计入常规区间。')),
+        note(text('Markets affected on the selected path','当前路径受此假设影响的市场数')+' · '+path.modeledMarkets));
+      app.append(comparison);
+    }
+    if(path.status==='incomplete'||path.status==='inactive'){
       const reasons = [...new Set(path.markets.flatMap(m=>m.issues))].join(', ');
-      app.append(group('notice',el('strong',status(path.status)+' · '+path.name+'  '),el('span',reasons ||
+      app.append(group('notice',el('strong',status(path.status)+' · '+pathName(selected)+'  '),el('span',reasons ||
         text('No executed orders or position operations.','无成交、拆仓或合仓。'))));
     }
     const tabs=group('tabs');
-    paths.forEach((p,i)=>{
-      const control=btn(p.name,()=>{selected=i;refresh('path-'+i);},'',i===selected);
+    paths.forEach((_,i)=>{
+      const control=btn(pathName(i),()=>{selected=i;refresh('path-'+i);},'',i===selected);
       control.id='path-'+i; tabs.append(control);
     });
     const pnl=el('section');
@@ -156,11 +171,12 @@ export function mount(report: BacktestReport, draw: typeof drawCurve) {
       const events=path.audit.filter(a=>a.market===market);
       const summary=note([text('Net','净损益')+' '+money(row.scoredNetExRebate),
         text('Leg 0 wins','结果 0 获胜')+' '+money(row.netIfWinner[0]),text('Leg 1 wins','结果 1 获胜')+' '+money(row.netIfWinner[1]),
-        row.issues.join(', ')].filter(Boolean).join(' · '));
+        row.issues.join(', '),row.modeledCrossings.join(', ')].filter(Boolean).join(' · '));
       const list=table([text('Time','时间'),text('Event','事件'),'ID',text('Detail','详情'),text('Available','可用资金')],
         events.slice(0,500).map(a=>[time(a.at),a.kind,String(a.id ?? '—'),
-          String(a.reason ?? a.status ?? (a.price!==undefined?(a.side ?? '')+' '+(a.size ?? '')+' @ '+a.price:
-            a.tickSize ?? a.winner ?? a.cashUsd ?? a.action ?? '—')),money(Number(a.availableUsd))]));
+          String(a.reason ?? a.status ?? (a.price!==undefined?(a.side ?? '')+' '+(a.size ?? '')+' @ '+a.price+
+            (a.allocation==='throughVolume'?text(' · through',' · 穿价分配'):''):
+            a.tickSize ?? a.winner ?? a.cashUsd ?? a.action ?? a.orderIds ?? '—')),money(Number(a.availableUsd))]));
       open(market,summary,list,note(events.length>500?text('First 500 rows shown. Full history in audit.ndjson.','显示前 500 行，完整记录见 audit.ndjson。'):
         events.length?text('Times in ms or UTC. Full evidence in audit.ndjson.','时间为毫秒或 UTC，逐笔依据见 audit.ndjson。'):text('No audit events.','无事件。')));
     };
@@ -216,10 +232,12 @@ export function mount(report: BacktestReport, draw: typeof drawCurve) {
     sort.setAttribute('aria-label',text('Market order','市场排序'));
     for(const label of [text('Worst first','亏损优先'),text('Best first','盈利优先'),text('Chronological','时间顺序'),text('Flagged only','仅异常')])
       sort.append(el('option',label));
+    if(sensitivity) sort.append(el('option',text('Modeled crossings','含穿价假设')));
     let page=0;
     function showPage() {
       const query=search.value.toLowerCase();
-      const rows=path.markets.filter(m=>m.market.toLowerCase().includes(query) && (sort.selectedIndex!==3 || m.issues.length));
+      const rows=path.markets.filter(m=>m.market.toLowerCase().includes(query) && (sort.selectedIndex!==3 || m.issues.length) &&
+        (sort.selectedIndex!==4 || m.modeledCrossings.length));
       if(sort.selectedIndex<2) rows.sort((a,b)=>{
         if(a.scoredNetExRebate===null || b.scoredNetExRebate===null) return b.issues.length-a.issues.length;
         return (a.scoredNetExRebate-b.scoredNetExRebate)*(sort.selectedIndex===1?-1:1);
@@ -231,9 +249,9 @@ export function mount(report: BacktestReport, draw: typeof drawCurve) {
       prev.disabled=page===0; next.disabled=end===rows.length;
       const pageText=rows.length?(start+1)+'–'+end+' / '+rows.length:text('No results','无匹配市场');
       listing.replaceChildren(table([text('Market','市场'),text('Net','净损益'),text('Fills','成交笔数'),
-        text('If 0 wins','若 0 胜'),text('If 1 wins','若 1 胜'),text('Fees','成本'),text('Issues','异常')],
+        text('If 0 wins','若 0 胜'),text('If 1 wins','若 1 胜'),text('Fees','成本'),sensitivity?text('Issues / assumptions','异常及假设'):text('Issues','异常')],
         slice.map(m=>[jump(m.market),usd(m.scoredNetExRebate),m.fills,usd(m.netIfWinner[0]),usd(m.netIfWinner[1]),
-          money(m.fees),el('span',m.issues.join(', ')||'—',m.issues.length?'bad':'')])),
+          money(m.fees),el('span',[...m.issues,...m.modeledCrossings].join(', ')||'—',m.issues.length?'bad':'')])),
         group('row page',el('span',pageText),group('controls',prev,next)));
     }
     search.oninput=sort.onchange=()=>{page=0;showPage();};

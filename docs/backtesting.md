@@ -69,6 +69,19 @@ Selling leg 0 at price p and buying leg 1 at 1 − p share one economic FIFO. A 
 
 For immediate orders, the two displays always contribute the larger equivalent depth at each price. The book walks best to worst, respecting the native price guard. A scenario applies `takerDepthFraction` to available public depth. An overlay tracks previous simulated consumption across orders. Repeating identical snapshots cannot refill it. A later maker joining the swept side deducts our consumption from its estimated queue ahead. An absolute observation of a specific token, side and price already includes a same-time trade there. Other native levels retain their own print debits, even if the complementary stream sends a full snapshot. A top-only change without matching depth cannot supply a fill. This is a local impact approximation. Other participants never react to simulated orders, and hidden liquidity is unavailable.
 
+### Crossing sensitivity
+
+A resting quote can be crossed by the displayed book, or trade prices can move through it with no execution at our level. Public data do not tell us what would have traded against our simulated quote. The default run records the order IDs, withholds the affected result and exits with code 2.
+
+To isolate these two uncertainties, add `--crossing-sensitivity` to the backtest command or pass `{ crossingSensitivity: true }` to `runBacktest`. Each scenario runs twice with fresh strategy state, the same starting cash, delay profile and seed.
+
+- `samePrice` applies normal queue priority and uses prints at the resting price only.
+- `throughVolume` assumes the external queue at better prices cleared. It allocates the observed shares to our better prices in price and time order. Any leftover volume can reach the printed level. Complementary reports share one budget. Fills use the resting order's own price.
+
+For example, a resting bid for five shares at $0.42 followed by a three-share sale at $0.40 has zero fills under the first assumption and at most three at $0.42 under the second. Neither path assigns volume to a quote change alone. Admission rules, data gaps, ambiguous identities and settlement checks continue to apply.
+
+The ordinary `range` stays null. `sensitivity.pairs` lists the net change from the first to the second assumption. `sensitivity.range` spans complete assumed paths when all can be evaluated. Changes to inventory and later decisions are part of that comparison. This is a sensitivity analysis, with no guarantee of covering the true outcome. Review `modeledCrossings` in `markets.csv`, `allocation` in `fills.csv` and the underlying order IDs and print sizes in `audit.ndjson`.
+
 ### Fees and positions
 
 Specify `takerFeeRate` as a decimal fraction for each market, including zero for fee-free trading. Fees are charged in dollar equivalents by price level. With the default exponent of 1 the calculation follows the [published fee schedule](https://docs.polymarket.com/trading/fees).
